@@ -95,7 +95,8 @@ rm -rf "$trial"
 
 if [ "$install" = no ]; then say "Ready: $new"; exit 0; fi
 
-running() { pgrep -f "^$app/Contents/MacOS/Runner" || true; }
+# With -a the search also sees the application that started this script to update itself.
+running() { pgrep -a -f "^$app/Contents/MacOS/Runner" || true; }
 if [ -n "$(running)" ]; then
   say "Closing the old version…"
   kill $(running) 2>/dev/null || true
