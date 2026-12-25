@@ -52,7 +52,7 @@ class Devices(private val tools: Tools) {
     }
 
     private suspend fun simulators(): List<Device> {
-        val text = tools.ask("xcrun", "simctl", "list", "devices", "available", "-j")?.takeIf { it.ok }?.text ?: return emptyList()
+        val text = tools.ask("xcrun", "simctl", "list", "devices", "available", "-j", limit = 1.minutes)?.takeIf { it.ok }?.text ?: return emptyList()
         val runtimes = runCatching { Json.parseToJsonElement(text).jsonObject["devices"] as? JsonObject }.getOrNull() ?: return emptyList()
         return runtimes.flatMap { (runtime, devices) ->
             val system = Regex("""iOS-([\d-]+)$""").find(runtime)?.groupValues?.get(1)?.replace('-', '.') ?: return@flatMap emptyList()

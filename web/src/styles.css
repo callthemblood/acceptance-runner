@@ -17,7 +17,7 @@ ul.plain, ol.plain { list-style: none; padding: 0; }
 .quiet { color: var(--quiet); }
 .error { color: var(--bad); }
 
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 28px; padding: 0 32px; border-bottom: 1px solid var(--line); }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 28px; padding: 0 max(32px, calc((100% - 1440px) / 2 + 32px)); border-bottom: 1px solid var(--line); }
 .top nav { display: flex; flex-wrap: wrap; gap: 0 24px; flex: 1; }
 .top nav a { padding: 14px 2px; color: var(--quiet); text-decoration: none; font-weight: 500; border-bottom: 3px solid transparent; }
 .top nav a[aria-current] { color: var(--strong); border-color: var(--accent); }

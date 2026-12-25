@@ -425,6 +425,8 @@ environments:
 
     @Test fun `appium tests get a device and a server`() {
         program("adb", "case \"\$*\" in *avd*) echo Pixel_8; echo OK;; *devices*) echo 'List of devices attached'; echo 'emulator-5554 device product:x model:sdk';; esac")
+        program("xcrun", "exit 1")
+        program("emulator", "exit 1")
         program("appium", "[ \"\$1\" = server ] && exec python3 -c \"import http.server,sys; http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), type('H', (http.server.SimpleHTTPRequestHandler,), {'do_GET': lambda s: (s.send_response(200), s.end_headers())})).serve_forever()\" \"\$5\"")
         e2e.tests(case("A.x"), "echo \"\$RUNNER_TARGET \$RUNNER_PLATFORM \$RUNNER_DEVICE\" > $out/device; echo \"\$APPIUM_URL\" > $out/url")
         val mobile = parse(configText(config = "results: results/*.xml").replace("framework: selenium", "framework: appium"))
