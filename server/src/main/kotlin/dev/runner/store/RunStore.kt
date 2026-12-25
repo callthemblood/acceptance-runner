@@ -1,5 +1,7 @@
 package dev.runner.store
 
+import dev.runner.evidence.Evidence
+import dev.runner.evidence.FailureKind
 import dev.runner.run.FailureLabel
 import dev.runner.run.FolderRef
 import dev.runner.run.LabeledResult
@@ -22,20 +24,22 @@ import java.time.temporal.ChronoUnit
 data class RunFilter(val project: Long? = null, val tests: String? = null, val branch: String? = null, val days: Int? = null)
 @Serializable data class Counts(val passed: Int = 0, val new: Int = 0, val known: Int = 0, val flaky: Int = 0, val skipped: Int = 0)
 @Serializable data class ResultChange(val name: String, val before: TestStatus?, val after: TestStatus?)
-@Serializable data class FlakyTest(val name: String, val changes: Int, val runs: Int)
+/** [failures] of [runs] on commits where the test also passed. */
+@Serializable data class FlakyTest(val name: String, val failures: Int, val runs: Int)
+data class TestOutcome(val name: String, val status: TestStatus, val label: FailureLabel?, val seconds: Double, val cause: String?)
 
 class RunStore(private val db: Database, private val clock: () -> Instant = Instant::now) {
     fun create(request: RunRequest): Run = db.transaction {
         val run = Run(
             id = db.query("SELECT COALESCE(MAX(id), 0) + 1 FROM runs") { it.getLong(1) }.single(),
             projectId = request.projectId, testsFolder = request.testsFolder, environment = request.environment, selection = request.selection,
-            refs = request.refs.toSortedMap().map { (folder, branch) -> FolderRef(folder, branch, null) },
+            refs = request.refs.toSortedMap().map { (folder, branch) -> FolderRef(folder, branch, request.commits[folder]) },
             status = RunStatus.QUEUED, reason = null, stages = Stage.entries.map { StageState(it, StageStatus.WAITING) },
-            createdAt = clock().truncatedTo(ChronoUnit.MILLIS), finishedAt = null,
+            createdAt = clock().truncatedTo(ChronoUnit.MILLIS), finishedAt = null, origin = request.origin,
         )
         db.update(
-            "INSERT INTO runs (id, project_id, status, tests_folder, environment, selection, stages, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            run.id, run.projectId, run.status.name, run.testsFolder, run.environment, Json.encodeToString(run.selection), Json.encodeToString(run.stages), run.createdAt.toEpochMilli(),
+            "INSERT INTO runs (id, project_id, status, tests_folder, environment, selection, stages, created_at, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            run.id, run.projectId, run.status.name, run.testsFolder, run.environment, Json.encodeToString(run.selection), Json.encodeToString(run.stages), run.createdAt.toEpochMilli(), run.origin,
         )
         saveRefs(run)
         run
@@ -43,8 +47,8 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
 
     fun update(run: Run) = db.transaction {
         db.update(
-            "UPDATE runs SET status = ?, reason = ?, stages = ?, commits = ?, finished_at = ? WHERE id = ?",
-            run.status.name, run.reason, Json.encodeToString(run.stages), commits(run), run.finishedAt?.toEpochMilli(), run.id,
+            "UPDATE runs SET status = ?, reason = ?, stages = ?, commits = ?, finished_at = ?, exit_code = ?, expected_tests = ? WHERE id = ?",
+            run.status.name, run.reason, Json.encodeToString(run.stages), commits(run), run.finishedAt?.toEpochMilli(), run.exitCode, run.expectedTests, run.id,
         )
         saveRefs(run)
     }
@@ -69,8 +73,8 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
     fun saveResults(id: Long, results: List<LabeledResult>) = db.transaction {
         db.update("DELETE FROM results WHERE run_id = ?", id)
         db.updateMany(
-            "INSERT INTO results (run_id, position, name, status, seconds, cause, details, attachments, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            results.mapIndexed { i, (r, label) -> listOf(id, i, r.name, r.status.name, r.seconds, r.cause, r.details, Json.encodeToString(r.attachments), label?.name) },
+            "INSERT INTO results (run_id, position, name, status, seconds, cause, details, attachments, label, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            results.mapIndexed { i, (r, label, kind) -> listOf(id, i, r.name, r.status.name, r.seconds, r.cause, r.details, Json.encodeToString(r.attachments), label?.name, kind?.name) },
         )
     }
 
@@ -80,7 +84,7 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
                 it.getString("name"), TestStatus.valueOf(it.getString("status")), it.getDouble("seconds"),
                 it.getString("cause"), it.getString("details"), Json.decodeFromString(it.getString("attachments")),
             ),
-            it.getString("label")?.let(FailureLabel::valueOf),
+            it.getString("label")?.let(FailureLabel::valueOf), it.getString("kind")?.let(FailureKind::valueOf),
         )
     }
 
@@ -110,13 +114,37 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
         return names.sorted().map { ResultChange(it, before[it], after[it]) }.filter { it.before != it.after }
     }
 
-    /** Tests whose result changed at least twice. One change is only a test that broke or was fixed. */
-    fun flaky(projectId: Long, lastRuns: Int = 10): List<FlakyTest> {
-        val runs = db.query("SELECT id FROM runs WHERE project_id = ? AND id IN (SELECT run_id FROM results) ORDER BY id DESC LIMIT ?", projectId, lastRuns) { it.getLong(1) }
-        return runs.reversed().flatMap { statuses(it).entries }.filter { it.value != TestStatus.SKIPPED }.groupBy({ it.key }, { it.value })
-            .map { (name, history) -> FlakyTest(name, history.zipWithNext().count { (x, y) -> x != y }, history.size) }
-            .filter { it.changes >= 2 }.sortedWith(compareByDescending<FlakyTest> { it.changes }.thenBy { it.name })
+    /** Tests that both passed and failed on the same commits in the same environment, where only chance can make the difference. */
+    fun flaky(projectId: Long, lastRuns: Int = 30): List<FlakyTest> {
+        val runs = db.query(
+            "SELECT id, tests_folder, COALESCE(environment, ''), commits FROM runs WHERE project_id = ? AND commits IS NOT NULL AND id IN (SELECT run_id FROM results) ORDER BY id DESC LIMIT ?", projectId, lastRuns,
+        ) { it.getLong(1) to Triple(it.getString(2), it.getString(3), it.getString(4)) }
+        return runs.reversed().groupBy({ it.second }, { it.first }).values.filter { it.size > 1 }.flatMap { same ->
+            same.flatMap { statuses(it).entries }.filter { it.value != TestStatus.SKIPPED }.groupBy({ it.key }, { it.value }).filterValues { it.distinct().size > 1 }.entries
+        }.groupBy({ it.key }, { it.value })
+            .map { (name, groups) -> FlakyTest(name, groups.sumOf { history -> history.count { it == TestStatus.FAILED } }, groups.sumOf { it.size }) }
+            .sortedWith(compareByDescending<FlakyTest> { it.failures }.thenBy { it.name })
     }
+
+    /** The last runs with results, newest first, each with the outcome of every test. */
+    fun history(projectId: Long, testsFolder: String?, runs: Int): List<Pair<Run, List<TestOutcome>>> =
+        list(RunFilter(project = projectId, tests = testsFolder)).asSequence().map { run -> run to outcomes(run.id) }.filter { it.second.isNotEmpty() }.take(runs).toList()
+
+    private fun outcomes(id: Long): List<TestOutcome> = db.query("SELECT name, status, label, seconds, cause FROM results WHERE run_id = ? ORDER BY position", id) {
+        TestOutcome(it.getString(1), TestStatus.valueOf(it.getString(2)), it.getString(3)?.let(FailureLabel::valueOf), it.getDouble(4), it.getString(5))
+    }
+
+    /** The last run before [run] that ran everything to its end with the same tests folder. */
+    fun lastComplete(run: Run): Run? = list(RunFilter(project = run.projectId, tests = run.testsFolder)).firstOrNull {
+        it.id < run.id && it.selection is Selection.All && it.expectedTests == null && (it.status == RunStatus.PASSED || it.status == RunStatus.FAILED)
+    }
+
+    fun saveEvidence(id: Long, evidence: Map<String, Evidence>) = db.transaction {
+        db.update("DELETE FROM evidence WHERE run_id = ?", id)
+        db.updateMany("INSERT INTO evidence (run_id, name, data) VALUES (?, ?, ?)", evidence.map { (name, data) -> listOf(id, name, Json.encodeToString(data)) })
+    }
+    fun evidence(id: Long): Map<String, Evidence> =
+        db.query("SELECT name, data FROM evidence WHERE run_id = ?", id) { it.getString(1) to Json.decodeFromString<Evidence>(it.getString(2)) }.toMap()
 
     fun passedOnSameCommits(run: Run): Set<String> {
         val commits = commits(run) ?: return emptySet()
@@ -156,5 +184,6 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
         selection = Json.decodeFromString(row.getString("selection")), refs = emptyList(), status = RunStatus.valueOf(row.getString("status")),
         reason = row.getString("reason"), stages = Json.decodeFromString(row.getString("stages")), createdAt = Instant.ofEpochMilli(row.getLong("created_at")),
         finishedAt = row.getLong("finished_at").takeIf { !row.wasNull() }?.let(Instant::ofEpochMilli),
+        exitCode = row.getInt("exit_code").takeIf { !row.wasNull() }, expectedTests = row.getInt("expected_tests").takeIf { !row.wasNull() }, origin = row.getString("origin"),
     )
 }

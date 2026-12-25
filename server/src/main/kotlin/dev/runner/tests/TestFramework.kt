@@ -25,6 +25,9 @@ fun frameworkOf(id: String): TestFramework = when (id) {
     else -> error("Unknown framework $id")
 }
 
+/** The report numbers equal names: `A.x #2`. */
+private fun String.withoutNumber() = replace(Regex(" #\\d+$"), "")
+
 private fun quoted(text: String) = "'" + text.replace("'", "'\\''") + "'"
 
 private object Selenium : TestFramework {
@@ -57,7 +60,8 @@ private object Selenium : TestFramework {
     }
 
     /** Reports show parameters after the method's name, and build tools do not find a test by them. */
-    private fun pattern(name: String): String {
+    private fun pattern(repeated: String): String {
+        val name = repeated.withoutNumber()
         val parameters = Regex("""(\.\[|\s*\(|\[).*$""").find(name) ?: return name
         return name.take(parameters.range.first) + if (parameters.value.startsWith(".")) ".*" else "*"
     }
@@ -75,6 +79,7 @@ private object Playwright : TestFramework {
             append(run)
             if (Regex("""^npm\s""").containsMatchIn(run) && !Regex("""\s--(\s|$)""").containsMatchIn(run)) append(" --")
             append(" --reporter=list,junit")
+            if (folder.traceAlways) append(" --trace=on")
             if (selection is Selection.Names) append(" --grep ").append(quoted(selection.names.map(::pattern).distinct().joinToString("|")))
         }
         return TestCommand(command, mapOf("PLAYWRIGHT_JUNIT_OUTPUT_FILE" to report), report, defaults = mapOf("CI" to "1"))
@@ -82,7 +87,7 @@ private object Playwright : TestFramework {
 
     /** Playwright matches the titles joined with spaces, without the marks used in a report. */
     private fun pattern(name: String): String {
-        val parts = name.split(SEPARATOR).let { if (PROJECT.matches(it.first())) it.drop(1) else it }
+        val parts = name.withoutNumber().split(SEPARATOR).let { if (PROJECT.matches(it.first())) it.drop(1) else it }
         val titles = if (parts.size > 1) parts.drop(1) else parts
         return titles.joinToString(" ").replace(Regex("""[\\^$.*+?()\[\]{}|/]""")) { "\\" + it.value }
     }

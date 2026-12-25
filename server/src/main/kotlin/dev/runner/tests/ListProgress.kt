@@ -10,15 +10,30 @@ data class TestCounts(val passed: Int, val failed: Int, val skipped: Int, val to
 
 /** Follows the lines of Playwright's `list` reporter. */
 class ListProgress {
-    private val statuses = mutableMapOf<String, TestStatus>()
-    private var total: Int? = null
+    private val statuses = LinkedHashMap<String, TestStatus>()
+    private val seconds = mutableMapOf<String, Double>()
+    var total: Int? = null
+        private set
+
+    /** What the lines say about each test, for when the report was never written. Names are as in the report. */
+    @Synchronized fun results(): List<TestResult> {
+        val tests = statuses.map { (line, status) ->
+            val parts = line.split(" › ")
+            val project = parts.first().takeIf { it.startsWith("[") }
+            val (file, titles) = parts.drop(if (project == null) 0 else 1).let { it.first().replace(Regex(":\\d+:\\d+$"), "") to it.drop(1) }
+            project to TestResult((listOf(file) + titles).joinToString(" › "), status, seconds[line] ?: 0.0, cause = "The run ended before the report was written.".takeIf { status == TestStatus.FAILED })
+        }
+        val repeated = tests.groupingBy { it.second.name }.eachCount().filterValues { it > 1 }.keys
+        return tests.map { (project, result) -> if (result.name in repeated && project != null) result.copy(name = "$project › ${result.name}") else result }
+    }
 
     /** The counts so far, or null when [line] says nothing about them. */
-    fun read(line: String): TestCounts? {
+    @Synchronized fun read(line: String): TestCounts? {
         val start = RUNNING.find(line)
         if (start != null) total = start.groupValues[1].toInt()
         else {
-            val (mark, test) = TEST.find(line)?.destructured ?: return null
+            val (mark, test, time, unit) = TEST.find(line)?.destructured ?: return null
+            time.toDoubleOrNull()?.let { seconds[test] = when (unit) { "ms" -> it / 1000; "m" -> it * 60; else -> it } }
             statuses[test] = when (mark) { "✓", "ok" -> TestStatus.PASSED; "-" -> TestStatus.SKIPPED; else -> TestStatus.FAILED }
         }
         return TestCounts.of(statuses.values, total)
@@ -26,6 +41,6 @@ class ListProgress {
 
     private companion object {
         val RUNNING = Regex("""^Running (\d+) tests? using""")
-        val TEST = Regex("""^\s*(✓|✘|ok|x|-)\s+\d+ (.+?)(?: \(retry #\d+\))?(?: \([\d.]+m?s?\))?$""")
+        val TEST = Regex("""^\s*(✓|✘|ok|x|-)\s+\d+ (.+?)(?: \(retry #\d+\))?(?: \(([\d.]+)(ms|s|m)\))?$""")
     }
 }

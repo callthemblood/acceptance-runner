@@ -343,7 +343,7 @@ environments:
         execute(config, create(environment = "stage"))
         // The same commits, but the address has another version now.
         val passed = store.list(dev.runner.store.RunFilter()).first()
-        val label = FailureClassifier(store).label(passed.copy(id = passed.id + 1), emptyList(), listOf(dev.runner.tests.TestResult("A.x", TestStatus.FAILED, 1.0, "Boom")), sameApplication = false)
+        val label = FailureClassifier(store).label(passed.copy(id = passed.id + 1), config, listOf(dev.runner.tests.TestResult("A.x", TestStatus.FAILED, 1.0, "Boom")), sameApplication = false)
         assertEquals(FailureLabel.NEW, label.single().label)
         e2e.commit("run.sh" to "test -e $out/broken && cat bad.txt > r.xml || cat report.txt > r.xml", "bad.txt" to "<testsuite>${failed("A.x")}</testsuite>")
         val local = parse(configText(config = "results: r.xml", rest = "environments: { stage: { url: 'https://stage.example.com' } }"))

@@ -1,5 +1,7 @@
 package dev.runner.config
 
+import java.time.DayOfWeek
+import java.time.LocalTime
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -150,5 +152,38 @@ class ConfigParserTest {
         assertContains(env("start: x, timeout: soon").message, "10m")
         assertEquals("environments.local.ready", env("start: x, ready: localhost").field)
         assertEquals("environments.local.confirm", env("start: x, confirm: maybe").field)
+    }
+
+    private val base = "project: P\nrepos: { r: { url: u, branch: b } }\nfolders:\n  app: { repo: r, use: app, pages: angular-routes, test_id: data-id }\n  t: { repo: r, use: tests, framework: playwright, run: x, trace: on }\nenvironments:\n  local: { start: up }\n  stage: { url: 'https://stage.example.com', confirm: true }\n"
+
+    @Test fun `reads marks, saved runs and links`() {
+        val config = ok(base + """
+            flaky_tests:
+              - { test: A.x, note: slow network }
+            known_failures:
+              - { test: A.y, note: DEMO-12 }
+            presets:
+              - { name: Nightly run, tests: t, environment: local, branches: { app: develop }, schedule: "02:30", days: [mon, fri] }
+              - { name: Quick, tests: t }
+            coverage_links:
+              - { test: A.x, page: /cart }
+        """.trimIndent())
+        assertEquals(listOf(FlakyMark("A.x", "slow network")), config.flakyTests)
+        assertEquals(listOf(KnownFailure("A.y", null, "DEMO-12")), config.knownFailures)
+        assertEquals(Preset("Nightly run", "t", "local", mapOf("app" to "develop"), LocalTime.of(2, 30), setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY)), config.presets.first())
+        assertEquals(null, config.presets.last().schedule)
+        assertEquals(listOf(CoverageLink("A.x", "/cart")), config.coverageLinks)
+        assertEquals("data-id", config.folders.getValue("app").testId)
+        assertEquals(true, config.folders.getValue("t").traceAlways)
+    }
+
+    @Test fun `saved runs are checked`() {
+        fun preset(body: String) = invalid(base + "presets:\n  - { $body }").single()
+        assertEquals("presets.0.tests", preset("name: N, tests: app").field)
+        assertEquals("presets.0.environment", preset("name: N, tests: t, environment: x").field)
+        assertEquals("presets.0.branches", preset("name: N, tests: t, branches: { zzz: main }").field)
+        assertEquals("presets.0.schedule", preset("name: N, tests: t, schedule: noon").field)
+        assertEquals("presets.0.days", preset("name: N, tests: t, schedule: '02:00', days: [someday]").field)
+        assertContains(preset("name: N, tests: t, environment: stage, schedule: '02:00'").message, "confirmation")
     }
 }

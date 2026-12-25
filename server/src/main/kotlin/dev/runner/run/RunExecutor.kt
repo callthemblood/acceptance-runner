@@ -9,6 +9,11 @@ import dev.runner.env.ComposeProject
 import dev.runner.env.EnvironmentException
 import dev.runner.env.EnvironmentManager
 import dev.runner.env.StartedEnvironment
+import dev.runner.evidence.Evidence
+import dev.runner.evidence.EvidenceFiles
+import dev.runner.evidence.FailureKind
+import dev.runner.evidence.TraceReader
+import dev.runner.coverage.TestSources
 import dev.runner.git.GitClient
 import dev.runner.git.GitException
 import dev.runner.process.CommandSpec
@@ -20,6 +25,7 @@ import dev.runner.store.delete
 import dev.runner.tests.JUnitReport
 import dev.runner.tests.ListProgress
 import dev.runner.tests.ReportException
+import dev.runner.tests.Selection
 import dev.runner.tests.TestCommand
 import dev.runner.tests.TestCounts
 import dev.runner.tests.TestResult
@@ -98,17 +104,21 @@ class RunExecutor(
         private val copies by lazy { Copies.plan(work, run.refs.map { it to folders.getValue(it.folder) }) }
         private val compose = ComposeProject(run.id, work.resolve(".runner").createDirectories(), processes)
         private var started: StartedEnvironment? = null
+        /** Follows Playwright's lines. Null for other frameworks and before the tests. */
+        private var list: ListProgress? = null
+        private var begun: Begun? = null
 
         suspend fun perform(): Run {
             store.update(run.copy(status = RunStatus.RUNNING).also { run = it })
             val (status, reason) = try {
                 steps()
             } catch (_: CancellationException) {
-                RunStatus.STOPPED to null
+                withContext(NonCancellable) { saveUnfinished() }
+                Verdict(RunStatus.STOPPED, null)
             } catch (e: Exception) {
                 val expected = e is RunFailed || e is GitException || e is EnvironmentException || e is ReportException
                 if (!expected) LOG.error("Run ${run.id} failed inside Runner", e)
-                RunStatus.ERROR to mask.apply(compose.refusal() ?: if (expected) e.message!! else "Runner itself failed: ${e.message ?: e.javaClass.simpleName}")
+                Verdict(RunStatus.ERROR, mask.apply(compose.refusal() ?: if (expected) e.message!! else "Runner itself failed: ${e.message ?: e.javaClass.simpleName}"))
             }
             withContext(NonCancellable) {
                 started?.stop()
@@ -122,7 +132,7 @@ class RunExecutor(
             return run
         }
 
-        private suspend fun steps(): Pair<RunStatus, String?> {
+        private suspend fun steps(): Verdict {
             val environment = environment
             val tests = folders.getValue(run.testsFolder)
             stage(Stage.BRANCHES) {
@@ -146,6 +156,7 @@ class RunExecutor(
             // Reports that came with the repository say nothing about this run.
             val before = findFiles(dir, command.resultsGlob).associateWith { it.getLastModifiedTime() }
             fun reports() = findFiles(dir, command.resultsGlob).filter { it.getLastModifiedTime() != before[it] }
+            begun = Begun(tests, dir, reportDir, ::reports)
 
             var code = 0
             var testsStart = Instant.now()
@@ -154,38 +165,78 @@ class RunExecutor(
                 testsStart = Instant.now()
                 code = runTests(tests, command, ::reports)
             }
+            run = run.copy(exitCode = code)
             var results = emptyList<LabeledResult>()
             stage(Stage.REPORT) {
                 compose.refusal()?.let { throw RunFailed(it) }
                 if (reports().any { JUnitReport.isOlderThan(it, testsStart) }) {
                     throw RunFailed("The build tool gave earlier results from its cache instead of running the tests. For Gradle, add --rerun after the test task.")
                 }
-                val read = keepAttachments(JUnitReport.read(reports()), tests, dir, reportDir).map(::masked)
-                results = FailureClassifier(store).label(run, config.knownFailures, read, sameApplication = environment?.start != null || (environment == null && folders.values.any { it.start == StartMode.BY_TESTS }))
-                store.saveResults(run.id, results)
+                results = save(JUnitReport.read(reports()).ifEmpty { list?.results().orEmpty() }, begun!!)
+                run = run.copy(expectedTests = expectedTests(code, results.size))
             }
-            return outcome(code, results)
+            return Verdict.of(code, results, run.expectedTests)
         }
 
-        private fun outcome(code: Int, results: List<LabeledResult>): Pair<RunStatus, String?> {
-            val new = results.count { it.label == FailureLabel.NEW }
-            return when {
-                new > 0 -> RunStatus.FAILED to if (new == 1) "1 new failure." else "$new new failures."
-                // A shell adds 128 to the number of the signal that ended a command.
-                code > 128 -> RunStatus.ERROR to "The test command was ended from outside (code $code), so some tests may not have run."
-                results.any { it.result.status == TestStatus.FAILED } -> RunStatus.PASSED to null
-                code != 0 -> RunStatus.ERROR to "The test command ended with code $code, but no test failed."
-                results.none { it.result.status == TestStatus.PASSED } -> RunStatus.FAILED to "No tests were executed."
-                else -> RunStatus.PASSED to null
+        /** The number of tests there should have been, if [ran] is less than that. */
+        private fun expectedTests(code: Int, ran: Int): Int? {
+            list?.total?.let { return it.takeIf { ran < it } }
+            if (run.selection !is Selection.All) return null
+            val last = store.lastComplete(run) ?: return null
+            fun commit(run: Run) = run.refs.firstOrNull { it.folder == run.testsFolder }?.sha
+            // Someone may have removed tests. A clean end with other test code is taken at its word.
+            if (code == 0 && commit(last) != commit(run)) return null
+            return store.results(last.id).size.takeIf { ran < it }
+        }
+
+        /** Keeps the results of the tests that had finished before Stop. */
+        private fun saveUnfinished() {
+            val begun = begun ?: return
+            try {
+                val finished = begun.reports().flatMap { file -> runCatching { JUnitReport.read(listOf(file)) }.getOrDefault(emptyList()) }.ifEmpty { list?.results().orEmpty() }
+                if (finished.isEmpty()) return
+                save(finished, begun)
+                val all = list?.total ?: store.lastComplete(run)?.takeIf { run.selection is Selection.All }?.let { store.results(it.id).size }
+                run = run.copy(expectedTests = all?.takeIf { it > finished.size })
+            } catch (e: Exception) {
+                LOG.warn("The results of stopped run {} could not be kept: {}", run.id, e.message)
             }
         }
+
+        private fun save(read: List<TestResult>, begun: Begun): List<LabeledResult> {
+            val evidence = evidence(read, begun)
+            store.saveEvidence(run.id, evidence.mapKeys { mask.apply(it.key) })
+            val results = keepAttachments(read, begun.tests, begun.dir, begun.reportDir).map(::masked)
+            return FailureClassifier(store).label(run, config, results, sameApplication = config.startsApplication(run)).map { (result, label) ->
+                LabeledResult(result, label, if (result.status == TestStatus.FAILED) FailureKind.of(result.cause, result.details, evidence[result.name]) else null)
+            }.also { store.saveResults(run.id, it) }
+        }
+
+        private fun evidence(results: List<TestResult>, begun: Begun): Map<String, Evidence> {
+            val written = EvidenceFiles.read(begun.reportDir.resolve(EVIDENCE))
+            return results.mapNotNull { result ->
+                // With retries the last trace is the one that decided.
+                val trace = result.attachments.lastOrNull { it.endsWith("trace.zip") }?.let(Path::of)?.takeIf { it.isRegularFile() && isBelow(it, work) }
+                val found = trace?.let(TraceReader::read) ?: written[result.name] ?: written[result.name.replace(Regex("""(\(.*\))?(\[\d+])?$"""), "")]
+                val failed = result.status == TestStatus.FAILED
+                val full = if (failed && found?.steps.isNullOrEmpty()) {
+                    TestSources.steps(begun.dir, result.name).takeIf { it.isNotEmpty() }?.let { (found ?: Evidence()).copy(steps = it, source = "code") } ?: found
+                } else found
+                full?.let { result.name to masked(if (failed) it else it.copy(steps = emptyList(), console = emptyList())) }
+            }.toMap()
+        }
+
+        private fun masked(e: Evidence) = e.copy(
+            url = e.url?.let(mask::apply), steps = e.steps.map { it.copy(text = mask.apply(it.text)) }, pages = e.pages.map { it.copy(url = mask.apply(it.url)) },
+            failedRequests = e.failedRequests.map { it.copy(url = mask.apply(it.url), error = it.error?.let(mask::apply)) }, console = e.console.map { mask.apply(it).take(MAX_CAUSE) },
+        )
 
         // Branches and folders
 
         private suspend fun checkOut() {
             val repos = run.refs.map { config.repos.getValue(folders.getValue(it.folder).repo) }.distinct()
             repos.forEach { git.fetch(it.url) }
-            run = run.copy(refs = run.refs.map { it.copy(sha = git.resolve(url(it.folder), it.branch)) })
+            run = run.copy(refs = run.refs.map { it.copy(sha = it.sha ?: git.resolve(url(it.folder), it.branch)) })
             store.update(run)
             for (ref in run.refs) log.write(APPLICATION_LOG, "${ref.folder}: ${ref.branch} at ${ref.sha!!.take(10)}")
             for ((copy, refs) in run.refs.groupBy { copies.getValue(it.folder) }) git.checkout(url(refs.first().folder), refs.first().sha!!, copy)
@@ -258,9 +309,10 @@ class RunExecutor(
 
         private suspend fun runTests(tests: FolderConfig, command: TestCommand, reports: () -> List<Path>): Int = coroutineScope {
             val list = if (tests.framework == "playwright") ListProgress() else null
+            this@Execution.list = list
             fun show(counts: TestCounts) = emit(RunEvent.Progress(counts.passed, counts.failed, counts.skipped, counts.total))
             log.write(TESTS_LOG, "$ ${mask.apply(command.command)}")
-            val process = processes.start(CommandSpec(command.command, directory(run.testsFolder), command.defaults + variables(tests) + command.env), mask) { line ->
+            val process = processes.start(CommandSpec(command.command, directory(run.testsFolder), command.defaults + variables(tests) + command.env + ("RUNNER_EVIDENCE_DIR" to output.resolve("report/$EVIDENCE").createDirectories().toString())), mask) { line ->
                 log.write(TESTS_LOG, line)
                 list?.read(line)?.let(::show)
             }
@@ -327,12 +379,20 @@ class RunExecutor(
         }
     }
 
+    /** What is needed to read the results, from the moment the tests start. */
+    private class Begun(val tests: FolderConfig, val dir: Path, val reportDir: Path, val reports: () -> List<Path>)
+
     private companion object {
+        const val EVIDENCE = "evidence"
         val LOG = LoggerFactory.getLogger(RunExecutor::class.java)!!
         const val MAX_CAUSE = 1_000
         const val MAX_DETAILS = 50_000
     }
 }
+
+/** Whether the application came from the chosen commits, and not from an address where someone else deploys. */
+fun ProjectConfig.startsApplication(run: Run): Boolean =
+    if (run.environment == null) run.refs.any { folders[it.folder]?.start == StartMode.BY_TESTS } else environments[run.environment]?.start != null
 
 /** Counts results in report files while the tests are still running. */
 private class ReportWatch(private val reports: () -> List<Path>) {

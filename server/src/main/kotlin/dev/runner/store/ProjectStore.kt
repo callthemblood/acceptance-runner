@@ -2,6 +2,7 @@ package dev.runner.store
 
 import kotlinx.serialization.Serializable
 import java.nio.file.Path
+import java.time.Instant
 
 @Serializable data class Project(val id: Long, val name: String, val configPath: String)
 
@@ -23,4 +24,19 @@ class ProjectStore(private val db: Database) {
     /** The hash of the commands the user has allowed to run. */
     fun approvedCommands(id: Long): String? = db.query("SELECT approved_commands FROM projects WHERE id = ?", id) { it.getString(1) }.singleOrNull()
     fun approve(id: Long, hash: String) { db.update("UPDATE projects SET approved_commands = ? WHERE id = ?", hash, id) }
+
+    /** When a saved run last started by its schedule. */
+    fun presetStart(id: Long, preset: String): Instant? =
+        db.query("SELECT started_at FROM preset_starts WHERE project_id = ? AND preset = ?", id, preset) { Instant.ofEpochMilli(it.getLong(1)) }.singleOrNull()
+    fun presetStarted(id: Long, preset: String, at: Instant) = db.transaction {
+        db.update("DELETE FROM preset_starts WHERE project_id = ? AND preset = ?", id, preset)
+        db.update("INSERT INTO preset_starts (project_id, preset, started_at) VALUES (?, ?, ?)", id, preset, at.toEpochMilli())
+    }
+
+    /** The last coverage scan, as JSON. */
+    fun coverage(id: Long): String? = db.query("SELECT data FROM coverage WHERE project_id = ?", id) { it.getString(1) }.singleOrNull()
+    fun saveCoverage(id: Long, data: String) = db.transaction {
+        db.update("DELETE FROM coverage WHERE project_id = ?", id)
+        db.update("INSERT INTO coverage (project_id, data) VALUES (?, ?)", id, data)
+    }
 }

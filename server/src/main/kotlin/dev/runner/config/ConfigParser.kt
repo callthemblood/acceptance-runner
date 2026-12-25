@@ -8,6 +8,8 @@ import com.charleskorn.kaml.YamlMap
 import com.charleskorn.kaml.YamlNode
 import com.charleskorn.kaml.YamlNull
 import com.charleskorn.kaml.YamlScalar
+import java.time.DayOfWeek
+import java.time.LocalTime
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
@@ -37,10 +39,13 @@ private fun Section.project(): ProjectConfig {
     val repos = sections("repos") { RepoConfig(repoUrl(), branch()) }
     val folders = sections("folders") { folder(repos.keys) }
     val environments = sections("environments") { environment(folders.keys) }
-    val known = items("known_failures") { KnownFailure(required("test"), required("cause")) }
+    val known = items("known_failures") { KnownFailure(required("test"), text("cause"), text("note")) }
+    val flaky = items("flaky_tests") { FlakyMark(required("test"), text("note")) }
+    val presets = items("presets") { preset(folders, environments) }
+    val links = items("coverage_links") { CoverageLink(required("test"), required("page")) }
     ignore("release")
     reportUnknown()
-    return ProjectConfig(project, repos, folders, environments, known)
+    return ProjectConfig(project, repos, folders, environments, known, flaky, presets, links)
 }
 
 private fun Section.repoUrl(): String = required("url").also {
@@ -72,6 +77,7 @@ private fun Section.folder(repos: Set<String>): FolderConfig {
         repo = repo, path = path, use = use, build = text("build"), start = start, pages = text("pages"),
         framework = framework, install = text("install"), run = if (tests) required("run") else text("run"),
         results = inside("results"), artifacts = inside("artifacts"), pageObjects = inside("page_objects"),
+        testId = text("test_id"), traceAlways = always("trace"),
         envFile = text("env_file"), secrets = secrets(),
     )
 }
@@ -90,6 +96,25 @@ private fun Section.environment(folders: Set<String>): EnvironmentConfig {
         folder = folder, start = start, stop = text("stop"), ready = address("ready"), timeout = timeout ?: 10.minutes,
         url = url, confirm = flag("confirm"), envFile = text("env_file"), secrets = secrets(),
     )
+}
+
+private fun Section.preset(folders: Map<String, FolderConfig>, environments: Map<String, EnvironmentConfig>): Preset {
+    val name = required("name")
+    val tests = required("tests")
+    if (tests.isNotEmpty() && folders[tests]?.use != FolderUse.TESTS) error("tests", "Folder \"$tests\" is not used as tests.")
+    val environment = text("environment")
+    if (environment != null && environment !in environments) error("environment", "Environment \"$environment\" is not defined in environments.")
+    val branches = pairs("branches")
+    branches.keys.firstOrNull { it !in folders }?.let { error("branches", "Folder \"$it\" is not defined in folders.") }
+    val schedule = text("schedule")?.let { value ->
+        Regex("""([01]?\d|2[0-3]):([0-5]\d)""").matchEntire(value)?.destructured?.let { (hour, minute) -> LocalTime.of(hour.toInt(), minute.toInt()) }
+            ?: null.also { error("schedule", "Schedule must be a time such as 02:00.") }
+    }
+    if (schedule != null && environments[environment]?.confirm == true) error("schedule", "Runs against $environment need a confirmation, so they cannot start by themselves.")
+    val days = texts("days").mapNotNull { day ->
+        DayOfWeek.entries.firstOrNull { it.name.take(3).equals(day, ignoreCase = true) } ?: null.also { error("days", "Days are mon, tue, wed, thu, fri, sat and sun.") }
+    }
+    return Preset(name, tests, environment, branches, schedule, if (days.isEmpty()) DayOfWeek.entries.toSet() else days.toSet())
 }
 
 private fun Section.address(field: String): String? = text(field)?.also {
@@ -142,6 +167,18 @@ private class Section(private val node: YamlMap, private val name: String, priva
         null, "false" -> false
         "true" -> true
         else -> false.also { error(field, "\"$field\" must be true or false.") }
+    }
+
+    fun always(field: String): Boolean = when (text(field)) {
+        null, "failures" -> false
+        "on" -> true
+        else -> false.also { error(field, "\"$field\" must be on or failures.") }
+    }
+
+    fun pairs(field: String): Map<String, String> = when (val value = value(field)) {
+        null -> emptyMap()
+        is YamlMap -> value.entries.entries.mapNotNull { (key, item) -> (item as? YamlScalar)?.let { key.content to it.content } }.toMap()
+        else -> emptyMap<String, String>().also { error(field, "\"$field\" must be a list of names with values.") }
     }
 
     fun texts(field: String): List<String> = when (val value = value(field)) {

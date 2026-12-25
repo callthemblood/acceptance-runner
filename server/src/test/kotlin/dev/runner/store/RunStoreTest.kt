@@ -95,12 +95,32 @@ class RunStoreTest {
         assertEquals(listOf(ResultChange("broke", TestStatus.FAILED, TestStatus.PASSED)), store.compare(a.id, b.id))
     }
 
-    @Test fun `flaky counts how often the result changed`() {
+    private fun on(sha: String, vararg results: Pair<String, TestStatus>, environment: String = "local") {
+        val run = store.create(request().copy(environment = environment))
+        store.update(run.copy(status = RunStatus.FAILED, refs = run.refs.map { it.copy(sha = sha) }, finishedAt = now))
+        store.saveResults(run.id, results.map { result(it.first, it.second) })
+    }
+
+    @Test fun `flaky means both results on the same commits`() {
         val f = TestStatus.FAILED; val p = TestStatus.PASSED
-        finished("old" to f)
-        for ((flips, fixed) in listOf(p to f, f to f, TestStatus.SKIPPED to f, p to p, p to p)) finished("flips" to flips, "fixed" to fixed, "good" to p)
-        assertEquals(listOf(FlakyTest("flips", changes = 2, runs = 4)), store.flaky(1))
-        assertEquals(emptyList(), store.flaky(1, lastRuns = 2))
+        on("s1", "chance" to p, "broken" to p); on("s2", "chance" to p, "broken" to f)
+        on("s1", "chance" to f, "broken" to p); on("s1", "chance" to TestStatus.SKIPPED, "broken" to p)
+        on("s1", "broken" to f, environment = "staging")
+        assertEquals(listOf(FlakyTest("chance", failures = 1, runs = 2)), store.flaky(1))
+    }
+
+    @Test fun `history gives the outcomes of the last runs`() {
+        finished("a" to TestStatus.PASSED); store.create(request()); finished("a" to TestStatus.FAILED, "b" to TestStatus.PASSED); finished("a" to TestStatus.PASSED)
+        val history = store.history(1, "e2e", 2)
+        assertEquals(listOf(4L, 3L), history.map { it.first.id })
+        assertEquals(listOf("a" to TestStatus.FAILED, "b" to TestStatus.PASSED), history.last().second.map { it.name to it.status })
+    }
+
+    @Test fun `evidence survives`() {
+        val run = finished("a" to TestStatus.FAILED)
+        val evidence = mapOf("a" to dev.runner.evidence.Evidence(browser = "Chrome 1", steps = listOf(dev.runner.evidence.Step("Open /", 1.0))))
+        store.saveEvidence(run.id, evidence)
+        assertEquals(evidence, store.evidence(run.id))
     }
 
     @Test fun `projects remember approved commands`() {

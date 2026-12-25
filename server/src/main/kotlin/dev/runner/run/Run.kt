@@ -1,5 +1,6 @@
 package dev.runner.run
 
+import dev.runner.evidence.FailureKind
 import dev.runner.tests.Selection
 import dev.runner.tests.TestResult
 import kotlinx.serialization.Serializable
@@ -26,9 +27,13 @@ fun List<StageState>.ended() = map { if (it.status == StageStatus.WAITING || it.
     val environment: String? = null,
     val selection: Selection = Selection.All,
     val confirmed: Boolean = false,
+    /** Folder key to commit, to run exactly what an earlier run had. Folders that are absent use the last commit of their branch. */
+    val commits: Map<String, String> = emptyMap(),
+    /** Why the run exists when nobody pressed Start: `Nightly run` or `Repeat of run 12`. */
+    val origin: String? = null,
 )
 
-data class LabeledResult(val result: TestResult, val label: FailureLabel?)
+data class LabeledResult(val result: TestResult, val label: FailureLabel?, val kind: FailureKind? = null)
 
 data class Run(
     val id: Long,
@@ -42,4 +47,8 @@ data class Run(
     val stages: List<StageState>,
     val createdAt: Instant,
     val finishedAt: Instant?,
+    val exitCode: Int? = null,
+    /** How many tests there should have been, when that is known and fewer have run. */
+    val expectedTests: Int? = null,
+    val origin: String? = null,
 )
