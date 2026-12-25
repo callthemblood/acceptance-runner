@@ -1,0 +1,139 @@
+package dev.runner.scan
+
+import dev.runner.config.FolderConfig
+import dev.runner.config.FolderUse
+import dev.runner.config.StartMode
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+import kotlin.io.path.exists
+import kotlin.io.path.fileSize
+import kotlin.io.path.invariantSeparatorsPathString
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.name
+import kotlin.io.path.readText
+import kotlin.io.path.relativeTo
+
+enum class SuggestedUse { APP, TESTS, PAGES, PART, SKIP, ENVIRONMENT }
+
+/** [reason] is a phrase without a full stop. [config] is null for folders that are not run on their own. */
+data class FolderSuggestion(val path: String, val kind: String, val reason: String, val use: SuggestedUse, val config: FolderConfig?)
+
+/** Suggests how to use the folders of a repository, going by well-known files. */
+class FolderScanner {
+    fun scan(root: Path, repo: String): List<FolderSuggestion> = Scan(root, repo, listFiles(root)).run()
+
+    private fun listFiles(root: Path): List<String> {
+        val files = if (root.resolve(".git").exists()) gitFiles(root) else walk(root)
+        return files.filter { path -> path.split('/').none { it in SKIPPED } }
+    }
+
+    private fun gitFiles(root: Path): List<String> {
+        val process = ProcessBuilder("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+            .directory(root.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val output = process.inputStream.use { it.readBytes().decodeToString() }
+        check(process.waitFor() == 0) { "Git could not list the files of $root." }
+        // A link is listed as a file, whatever it points to.
+        return output.split('\u0000').filter { it.isNotEmpty() && !Files.isSymbolicLink(root.resolve(it)) }.distinct()
+    }
+
+    private fun walk(root: Path): List<String> = buildList {
+        Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes) =
+                if (dir != root && dir.name in SKIPPED) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (attrs.isRegularFile) add(file.relativeTo(root).invariantSeparatorsPathString)
+                return FileVisitResult.CONTINUE
+            }
+            override fun visitFileFailed(file: Path, exc: java.io.IOException) = FileVisitResult.CONTINUE
+        })
+    }
+
+    private companion object { val SKIPPED = setOf("node_modules", ".git", ".gradle", ".dart_tool") }
+}
+
+private const val ROOT = "/"
+private val COMPOSE = listOf("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
+private val GRADLE = listOf("build.gradle.kts", "build.gradle")
+private val GRADLE_SETTINGS = listOf("settings.gradle.kts", "settings.gradle")
+private val SELENIUM = Regex("selenium", RegexOption.IGNORE_CASE)
+private val PLAYWRIGHT = Regex("""playwright\.config\.(ts|js|mts|mjs|cts|cjs)""")
+
+private class Scan(private val root: Path, private val repo: String, files: List<String>) {
+    /** Folder to the names of the files directly in it. */
+    private val names: Map<String, Set<String>> = files.groupBy({ parent(it) }, { it.substringAfterLast('/') }).mapValues { it.value.toSet() }
+    /** Every folder, also those that hold only other folders. */
+    private val folders: Set<String> = names.keys.flatMap { generateSequence(it) { p -> if (p == ROOT) null else parent(p) } }.toSet()
+
+    fun run(): List<FolderSuggestion> {
+        val flutter = folders.filter { has(it, "pubspec.yaml") && Regex("(?m)^\\s+flutter:").containsMatchIn(read(it, "pubspec.yaml")) }
+        val parts = flutter.flatMap { app -> listOf("android", "ios").map { child(app, it) } }.filter { it in folders }
+        val features = flutter.map { child(it, "lib/features") }.filter { f -> folders.count { it != ROOT && it != f && parent(it) == f } >= 3 }
+
+        val found = folders.filter { f -> parts.none { isInside(f, it) } }.mapNotNull { suggest(it, it in flutter) } +
+            parts.map { FolderSuggestion(it, "Flutter ${it.substringAfterLast('/')}", "Part of the Flutter application", SuggestedUse.PART, null) } +
+            features.map { FolderSuggestion(it, "Features", "Each subfolder looks like a page", SuggestedUse.PAGES, null) }
+
+        val startedByTests = found.any { it.kind == "Playwright" && playwrightConfig(it.path).contains("webServer") }
+        return found
+            .map { if (startedByTests && it.use == SuggestedUse.APP) it.copy(config = it.config?.copy(start = StartMode.BY_TESTS)) else it }
+            .sortedWith(compareBy({ it.path != ROOT }, { it.path }))
+    }
+
+    private fun suggest(folder: String, flutter: Boolean): FolderSuggestion? {
+        val gradle = GRADLE.firstOrNull { has(folder, it) }
+        val compose = COMPOSE.firstOrNull { has(folder, it) }
+        fun app(kind: String, file: String) = FolderSuggestion(
+            folder, kind, listOfNotNull(file, compose).joinToString(" and ", prefix = "Has "), SuggestedUse.APP,
+            FolderConfig(repo, folder, FolderUse.APP),
+        )
+        return when {
+            names[folder].orEmpty().any(PLAYWRIGHT::matches) -> tests(folder, "Playwright", "Has a Playwright configuration", install(folder), "npx playwright test", null)
+            gradle != null && SELENIUM.containsMatchIn(read(folder, gradle)) ->
+                tests(folder, "Selenium", "$gradle uses Selenium", null, "${tool(folder, "gradlew", "./gradlew")} test --tests {filter}", "build/test-results/**/*.xml")
+            has(folder, "pom.xml") && SELENIUM.containsMatchIn(read(folder, "pom.xml")) ->
+                tests(folder, "Selenium", "pom.xml uses Selenium", null, "${tool(folder, "mvnw", "mvn")} test -Dtest={filter}", "target/surefire-reports/*.xml")
+            flutter -> app("Flutter", "pubspec.yaml with Flutter")
+            has(folder, "angular.json") -> app("Angular", "angular.json")
+            has(folder, "package.json") && Regex("\"react\"\\s*:").containsMatchIn(read(folder, "package.json")) -> app("React", "package.json with React")
+            gradle != null && !isModule(folder, GRADLE_SETTINGS) -> app("Gradle", gradle)
+            has(folder, "pom.xml") && !isModule(folder, listOf("pom.xml")) -> app("Maven", "pom.xml")
+            has(folder, "pyproject.toml") -> app("Python", "pyproject.toml")
+            has(folder, "Dockerfile") -> app("Docker", "Dockerfile")
+            compose != null -> FolderSuggestion(folder, "Docker Compose", "Has $compose", SuggestedUse.ENVIRONMENT, null)
+            else -> null
+        }
+    }
+
+    private fun tests(folder: String, kind: String, reason: String, install: String?, run: String, results: String?) = FolderSuggestion(
+        folder, kind, reason, SuggestedUse.TESTS,
+        FolderConfig(repo, folder, FolderUse.TESTS, framework = kind.lowercase(), install = install, run = run, results = results),
+    )
+
+    private fun install(folder: String) = when {
+        has(folder, "pnpm-lock.yaml") -> "pnpm install --frozen-lockfile"
+        has(folder, "yarn.lock") -> "yarn install --frozen-lockfile"
+        else -> "npm ci"
+    }
+
+    /** The build tool's wrapper, seen from [folder]: its own or the nearest one above. */
+    private fun tool(folder: String, wrapper: String, otherwise: String): String {
+        val steps = generateSequence(folder) { if (it == ROOT) null else parent(it) }.indexOfFirst { has(it, wrapper) }
+        return when (steps) { -1 -> otherwise; 0 -> "./$wrapper"; else -> "../".repeat(steps) + wrapper }
+    }
+
+    /** True for a module of a bigger build, which is set up as one folder. */
+    private fun isModule(folder: String, markers: List<String>) =
+        generateSequence(folder) { if (it == ROOT) null else parent(it) }.drop(1).any { above -> markers.any { has(above, it) } }
+
+    private fun playwrightConfig(folder: String) = read(folder, names.getValue(folder).first(PLAYWRIGHT::matches))
+    private fun has(folder: String, file: String) = file in names[folder].orEmpty()
+    private fun read(folder: String, file: String): String =
+        root.resolve(child(folder, file)).takeIf { it.isRegularFile() && it.fileSize() < 1_000_000 }?.readText().orEmpty()
+}
+
+private fun parent(path: String) = path.substringBeforeLast('/', ROOT)
+private fun child(folder: String, name: String) = if (folder == ROOT) name else "$folder/$name"
+private fun isInside(path: String, folder: String) = path == folder || path.startsWith("$folder/")
