@@ -161,7 +161,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         // The update script ends the application this way, and it must close as with Quit.
         signal(SIGTERM, SIG_IGN)
         signalSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        signalSource?.setEventHandler { NSApp.terminate(nil) }
+        // Not straight from here: while this block runs, nothing else on the main queue does, and closing waits for an answer there.
+        signalSource?.setEventHandler { RunLoop.main.perform { NSApp.terminate(nil) } }
         signalSource?.resume()
 
         server.onEnd = { [weak self] in self?.serverEnded() }
