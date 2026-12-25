@@ -15,13 +15,17 @@ export interface Draft {
   notice: ReactNode;
 }
 
-export function useDraft(project: number, file: ConfigFile): Draft {
+/** [onFile] tells which file the page now works with, after a save or a reload. */
+export function useDraft(project: number, file: ConfigFile, onFile?: (file: ConfigFile, saved: boolean) => void): Draft {
   const queries = useQueryClient();
   const [base, setBase] = useState({ text: file.text, hash: file.hash });
   const [text, setText] = useState(file.text);
+  const open = (next: ConfigFile, saved: boolean) => {
+    setBase(next); setText(next.text); queries.setQueryData(['config', project], next); onFile?.(next, saved);
+  };
   const save = useMutation({
     mutationFn: (what: { text: string; hash: string }) => api.saveConfig(project, what.text, what.hash),
-    onSuccess: (next) => { setBase(next); setText(next.text); queries.setQueryData(['config', project], next); },
+    onSuccess: (next) => open(next, true),
   });
   const failure = save.error instanceof ApiError ? save.error : null;
   const changed = failure?.code === 'config_changed' ? (failure.body as { text: string; hash: string }) : null;
@@ -31,8 +35,8 @@ export function useDraft(project: number, file: ConfigFile): Draft {
   if (changed) {
     notice = (
       <Dialog title="The file changed on disk" onClose={() => save.reset()} actions={<>
-        <button type="button" onClick={() => { setBase(changed); setText(changed.text); save.reset(); }}>Reload the file</button>
-        <button type="button" className="danger" onClick={() => save.mutate({ text, hash: changed.hash })}>Replace it with mine</button>
+        <button type="button" onClick={() => { save.reset(); open({ text: changed.text, hash: changed.hash, errors: [] }, false); }}>Reload the file</button>
+        <button type="button" className="danger" onClick={() => save.mutate({ text: save.variables!.text, hash: changed.hash })}>Replace it with mine</button>
       </>}>
         <p>Someone edited runner.yaml while this page was open. Reloading drops your changes here; replacing drops the changes in the file.</p>
       </Dialog>

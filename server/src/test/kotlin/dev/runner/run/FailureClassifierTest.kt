@@ -24,7 +24,7 @@ class FailureClassifierTest {
     private fun run(sha: String, environment: String? = "local") = store.create(RunRequest(1, mapOf("e2e" to "main"), "e2e", environment, Selection.All))
         .copy(refs = listOf(FolderRef("e2e", "main", sha))).also(store::update)
     private fun failure(cause: String = "Timeout after 5 s") = TestResult("A.x", TestStatus.FAILED, 1.0, cause)
-    private fun label(run: Run, result: TestResult, vararg known: KnownFailure) = FailureClassifier(store).label(run, known.toList(), listOf(result)).single().label
+    private fun label(run: Run, result: TestResult, vararg known: KnownFailure) = FailureClassifier(store).label(run, known.toList(), listOf(result), sameApplication = true).single().label
     private fun passedOn(sha: String, environment: String? = "local") = store.saveResults(run(sha, environment).id, listOf(LabeledResult(TestResult("A.x", TestStatus.PASSED, 1.0), null)))
 
     @Test fun `known when the test and the start of the cause match`() =

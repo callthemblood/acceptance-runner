@@ -3,7 +3,8 @@ package dev.runner.run
 object EnvFile {
     private val LINE = Regex("""^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(.*?)\s*$""")
     private val ORDINARY = Regex("""true|false|yes|no|null|none|test|dev|development|staging|production|local|localhost|debug|info|\d{1,5}""", RegexOption.IGNORE_CASE)
-    private val PLAIN_ADDRESS = Regex("""https?://[^@?]*""")
+    /** Some services put the key into the path, so only plain words may stand there. */
+    private val PLAIN_ADDRESS = Regex("""https?://(localhost|127\.0\.0\.1)[^@?]*|https?://[^@?/]*(/[a-z-]{1,15}\d{0,2}){0,3}/?""")
 
     fun parse(text: String): Map<String, String> = text.lines().mapNotNull { line ->
         LINE.find(line)?.destructured?.let { (name, value) -> name to unquoted(value) }

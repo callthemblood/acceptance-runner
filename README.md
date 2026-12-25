@@ -87,7 +87,13 @@ known_failures:
 - `RUNNER_DIR_APP`, `RUNNER_DIR_TESTS` and so on hold the path of each folder. Repositories lie next to each other, so `../app` works too.
 - `RUNNER_URL` is the `url` of the environment.
 
-**Docker Compose.** Each run gets a project name of its own, so your containers and databases are left alone. Runner refuses to start when the commands set a project name, or when a volume in the Compose file has a fixed `name`.
+- `CI=1` is set for Playwright tests, so that `webServer` with `reuseExistingServer: !process.env.CI` never tests an application that you already have open. Set `CI` in `env_file` to change that.
+
+**Docker Compose.** Each run gets a project name of its own, so your containers and databases are left alone. At the end its containers, volumes and images are removed. A command is stopped when it sets another project name, or when a volume in the Compose file has a fixed `name`. Volumes marked `external` are allowed: the run then uses your data.
+
+**Build caches.** If Gradle takes test results from its build cache, the run ends with an error, because nothing was tested. Add `--rerun` after the test task: `./gradlew test --rerun --tests {filter}`.
+
+**If Runner is closed during a run,** its containers stay until the next start of Runner, which removes them.
 
 **Commands need your approval.** `runner.yaml` starts commands on your computer. When any of them changes, Runner shows them and asks before the next run.
 

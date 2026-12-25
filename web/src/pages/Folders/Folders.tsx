@@ -5,22 +5,25 @@ import { api } from '../../api/client';
 import type { ConfigFile } from '../../api/types';
 import { ConfigErrors } from '../../components/ConfigErrors';
 import { Field, Problem, Select } from '../../components/ui';
-import type { ProjectConfig } from '../../config/readConfig';
+import { readConfig, type ProjectConfig } from '../../config/readConfig';
 import { ErrorList, useDraft } from '../../config/useDraft';
 import { useConfig } from '../../project/ProjectContext';
 import { applyFolders, fromConfig, withSuggestions, type Item, type Use } from './folderDraft';
 
 export function Folders() {
   const repo = useParams().repo!;
-  const { project, file, config, error } = useConfig();
-  // A save brings a new hash, and the editor starts again from the saved file.
-  const [opened, setOpened] = useState<string | null>(null);
-  if (file && opened === null) setOpened(file.hash);
+  const { project, file: latest, error } = useConfig();
+  // The editor stays with the file it was opened with. Only a save or a reload brings another one: a change made
+  // elsewhere must not drop what is typed here.
+  const [opened, setOpened] = useState<{ file: ConfigFile; saved: boolean } | null>(null);
+  if (latest && opened === null) setOpened({ file: latest, saved: false });
   if (error) return <Problem error={error} />;
-  if (!file) return <p className="quiet">Loading…</p>;
+  if (!opened) return <p className="quiet">Loading…</p>;
+  const { file, saved } = opened;
+  const config = file.errors.length === 0 ? readConfig(file.text) : null;
   if (!config) return <ConfigErrors errors={file.errors} />;
   if (!config.repos[repo]) return <p>There is no repository “{repo}” in runner.yaml. <Link to="/configuration">Back to Configuration</Link></p>;
-  return <Editor key={file.hash} saved={opened !== null && file.hash !== opened} project={project.id} repo={repo} file={file} config={config} />;
+  return <Editor key={file.hash} saved={saved} onFile={(next, bySave) => setOpened({ file: next, saved: bySave })} project={project.id} repo={repo} file={file} config={config} />;
 }
 
 const USES: { value: Use; label: string }[] = [
@@ -29,11 +32,11 @@ const USES: { value: Use; label: string }[] = [
 ];
 const useName = (use: Use) => USES.find((u) => u.value === use)!.label;
 
-function Editor({ project, repo, file, config, saved }: { saved: boolean; project: number; repo: string; file: ConfigFile; config: ProjectConfig }) {
+function Editor({ project, repo, file, config, saved, onFile }: { saved: boolean; onFile: (file: ConfigFile, saved: boolean) => void; project: number; repo: string; file: ConfigFile; config: ProjectConfig }) {
   const [branch, setBranch] = useState(config.repos[repo]!.branch);
   const [items, setItems] = useState<Item[]>(() => fromConfig(config, repo));
   const [selected, setSelected] = useState<string | null>(null);
-  const draft = useDraft(project, file);
+  const draft = useDraft(project, file, onFile);
   const { data: branches } = useQuery({ queryKey: ['branches', project, repo], queryFn: () => api.branches(project, repo) });
   const scan = useMutation({ mutationFn: () => api.scan(project, repo, branch), onSuccess: (found) => setItems((now) => withSuggestions(now, found)) });
   const current = items.find((i) => i.id === selected) ?? items[0];

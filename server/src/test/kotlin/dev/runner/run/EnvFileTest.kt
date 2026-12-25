@@ -10,7 +10,7 @@ class EnvFileTest {
     )
 
     @Test fun `ordinary settings are not treated as secrets`() = assertEquals(
-        listOf("s3cret-value", "https://user:pw12@host/"),
-        EnvFile.secretValues(mapOf("A" to "s3cret-value", "PORT" to "8080", "DEBUG" to "true", "ENV" to "production", "HOST" to "localhost", "BASE" to "http://localhost:8080/api", "DB" to "https://user:pw12@host/")),
+        listOf("s3cret-value", "https://user:pw12@host/", "https://hooks.example.com/services/T000/B000/abcDEF123"),
+        EnvFile.secretValues(mapOf("A" to "s3cret-value", "PORT" to "8080", "DEBUG" to "true", "ENV" to "production", "HOST" to "localhost", "BASE" to "http://localhost:8080/api", "DB" to "https://user:pw12@host/", "HOOK" to "https://hooks.example.com/services/T000/B000/abcDEF123", "API" to "https://api.example.com/v1/")),
     )
 }

@@ -6,6 +6,12 @@ import org.xml.sax.SAXException
 import org.xml.sax.helpers.DefaultHandler
 import java.io.IOException
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeParseException
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.io.path.inputStream
 import kotlin.io.path.name
@@ -42,9 +48,31 @@ object JUnitReport {
         }
     }
 
+    /** True when the tests in [file] ran before [start], which means that a build tool took the report from a cache. */
+    fun isOlderThan(file: Path, start: Instant): Boolean {
+        val suites = document(file).ownerDocument.getElementsByTagName("testsuite")
+        return (0 until suites.length).map { (suites.item(it) as Element).getAttribute("timestamp") }.any { text ->
+            try {
+                OffsetDateTime.parse(text).toInstant() < start.minusSeconds(10)
+            } catch (_: DateTimeParseException) {
+                // Without a zone the time may be off by up to 14 hours.
+                runCatching { LocalDateTime.parse(text).toInstant(ZoneOffset.UTC) < start.minus(Duration.ofHours(14)) }.getOrDefault(false)
+            }
+        }
+    }
+
     /** Results with the Playwright project they ran in, if there is one. */
     private fun readFile(file: Path): List<Pair<String?, TestResult>> {
-        val root = try {
+        val cases = document(file).getElementsByTagName("testcase")
+        return (0 until cases.length).map { i ->
+            val case = cases.item(i) as Element
+            val project = (case.parentNode as? Element)?.getAttribute("hostname")?.ifEmpty { null }.takeIf { isPlaywright(case) }
+            project to result(case, file)
+        }
+    }
+
+    private fun document(file: Path): Element {
+        return try {
             // No document type means no entities, so a report cannot make Runner read other files.
             val factory = DocumentBuilderFactory.newInstance().apply { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
             file.inputStream().use { factory.newDocumentBuilder().apply { setErrorHandler(DefaultHandler()) }.parse(it) }.documentElement
@@ -52,12 +80,6 @@ object JUnitReport {
             throw ReportException("The report ${file.name} is damaged: ${e.message}")
         } catch (e: IOException) {
             throw ReportException("The report ${file.name} cannot be read: ${e.message}")
-        }
-        val cases = root.getElementsByTagName("testcase")
-        return (0 until cases.length).map { i ->
-            val case = cases.item(i) as Element
-            val project = (case.parentNode as? Element)?.getAttribute("hostname")?.ifEmpty { null }.takeIf { isPlaywright(case) }
-            project to result(case, file)
         }
     }
 

@@ -64,4 +64,10 @@ class TestFrameworkTest {
         assertEquals("npx playwright test --reporter=list,junit --grep 'Cart adds \\(1\\)'", playwright(names("a.spec.ts › Cart › adds (1)")))
         assertEquals("npx playwright test --reporter=list,junit --grep 'Cart opens|total'", playwright(names("[phone] › a.spec.ts › Cart › opens", "b.spec.ts › total")))
     }
+
+    @Test fun `quotes around the filter do not reach the build tool`() {
+        assertEquals("mvn test -Dtest='A\$Inner#x'", gradle(names("A\$Inner.x"), "mvn test -Dtest=\"{filter}\""))
+        assertEquals("mvn test -Dtest='A#x'", gradle(names("A.x"), "mvn test \"-Dtest={filter}\""))
+        assertEquals("mvn test", gradle(Selection.All, "mvn test \"-Dtest={filter}\""))
+    }
 }

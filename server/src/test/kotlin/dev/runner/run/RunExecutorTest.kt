@@ -64,15 +64,16 @@ class RunExecutorTest {
         "${folder}report.txt" to "<testsuite>${cases.orEmpty()}</testsuite>\n",
     )
 
-    private fun config(web: String = "", e2e: String = "", rest: String = "", run: String = "sh run.sh"): ProjectConfig = parse("""
+    private fun config(web: String = "", e2e: String = "", rest: String = "", run: String = "sh run.sh") = parse(configText(web, e2e, "results: results/*.xml", rest, run))
+    private fun configText(web: String = "", e2e: String = "", config: String, rest: String = "", run: String = "sh run.sh") = """
 project: Demo
 repos:
   web: { url: "${this.web.url}", branch: main }
   tests: { url: "${this.e2e.url}", branch: main }
 folders:
   web: { repo: web, use: app$web }
-  e2e: { repo: tests, use: tests, framework: selenium, run: "$run", results: results/*.xml$e2e }
-$rest""")
+  e2e: { repo: tests, use: tests, framework: selenium, run: "$run", $config$e2e }
+$rest"""
     private fun parse(text: String) = assertIs<ParseResult.Ok>(ConfigParser.parse(text), "${ConfigParser.parse(text)}").config
 
     private fun executor() = ProcessRunner().let { RunExecutor(home, GitClient(home, it), EnvironmentManager(it, HttpProbe()), it, store, mapOf("API_TOKEN" to "tok-12345")) }
@@ -279,5 +280,93 @@ environments:
         val run = execute(config(run = "sh run.sh --tests {filter}"), create(selection = Selection.Names(listOf("A.x"))))
         assertContains(log(run, "tests"), "args --tests A.x")
         assertEquals(TestStatus.PASSED, store.results(run.id).single().result.status)
+    }
+
+    // The user's own containers, and results that are not from this run
+
+    /** Puts a `docker` in front of the real one that writes down its calls. */
+    private fun fakeDocker(): Map<String, String> {
+        val bin = temp.resolve("bin").createDirectories()
+        bin.resolve("docker").also { it.writeText("#!/bin/sh\necho \"\$COMPOSE_PROJECT_NAME: \$*\" >> $out/docker\n") }.toFile().setExecutable(true)
+        return mapOf("PATH" to "$bin:${System.getenv("PATH")}")
+    }
+    private fun executeWith(computer: Map<String, String>, config: ProjectConfig, run: Run = create()) = runBlocking {
+        ProcessRunner().let { RunExecutor(home, GitClient(home, it), EnvironmentManager(it, HttpProbe()), it, store, computer) }.execute(run, config, temp) { events += it }
+    }
+
+    @Test fun `compose in any command stays in the project of the run and is taken down`() {
+        e2e.tests(case("A.x"), "docker compose exec api true")
+        val run = executeWith(fakeDocker(), config(web = ", build: docker compose build", e2e = ", install: docker compose pull"))
+        assertEquals(RunStatus.PASSED, run.status)
+        assertEquals(
+            listOf("build", "pull", "exec api true", "-p runner-${run.id} down -v --remove-orphans --rmi local").map { "runner-${run.id}: compose $it" },
+            out.resolve("docker").readLines(),
+        )
+    }
+
+    @Test fun `a refused compose command is the reason of the error`() {
+        val run = executeWith(fakeDocker(), config(web = ", build: docker compose -p shop down -v"))
+        assertEquals(RunStatus.ERROR, run.status)
+        assertContains(run.reason!!, "project name")
+        assertFalse(out.resolve("docker").exists() && "shop" in out.resolve("docker").readText())
+    }
+
+    @Test fun `an interrupted run stops only an environment that was starting`() = runBlocking {
+        val config = config(rest = environment)
+        for ((status, stopped) in listOf(StageStatus.WAITING to false, StageStatus.RUNNING to true)) {
+            val run = create(environment = "local").let { r -> r.copy(stages = r.stages.map { if (it.stage == Stage.STARTUP) it.copy(status = status) else it }) }
+            home.resolve("work/${run.id}/web").createDirectories()
+            executor().cleanUp(run, config, temp)
+            assertEquals(stopped, out.resolve("stopped").exists())
+            assertFalse(home.resolve("work/${run.id}").exists())
+        }
+    }
+
+    @Test fun `playwright is told that it runs on its own`() {
+        e2e.commit("run.sh" to "echo CI=\$CI > $out/ci; exit 1")
+        fun playwright(more: String = "") = parse("project: Demo\nrepos:\n  tests: { url: \"${e2e.url}\", branch: main }\nfolders:\n  e2e: { repo: tests, use: tests, framework: playwright, run: sh run.sh$more }")
+        execute(playwright(), create(mapOf("e2e" to "main")))
+        assertEquals("CI=1", out.resolve("ci").readText().trim())
+        temp.resolve("ci.env").writeText("CI=\n")
+        execute(playwright(", env_file: ci.env"), create(mapOf("e2e" to "main")))
+        assertEquals("CI=", out.resolve("ci").readText().trim())
+    }
+
+    @Test fun `a crash next to a known failure is not a success`() {
+        e2e.tests(failed("A.y"), "kill -9 \$\$")
+        val run = execute(config(rest = "known_failures: [{ test: A.y, cause: Bo }]"))
+        assertEquals(RunStatus.ERROR to "The test command was ended from outside (code 137), so some tests may not have run.", run.status to run.reason)
+    }
+
+    @Test fun `a deployed application that broke is not flaky`() {
+        val config = config(rest = "environments: { stage: { url: 'https://stage.example.com' } }")
+        execute(config, create(environment = "stage"))
+        // The same commits, but the address has another version now.
+        val passed = store.list(dev.runner.store.RunFilter()).first()
+        val label = FailureClassifier(store).label(passed.copy(id = passed.id + 1), emptyList(), listOf(dev.runner.tests.TestResult("A.x", TestStatus.FAILED, 1.0, "Boom")), sameApplication = false)
+        assertEquals(FailureLabel.NEW, label.single().label)
+        e2e.commit("run.sh" to "test -e $out/broken && cat bad.txt > r.xml || cat report.txt > r.xml", "bad.txt" to "<testsuite>${failed("A.x")}</testsuite>")
+        val local = parse(configText(config = "results: r.xml", rest = "environments: { stage: { url: 'https://stage.example.com' } }"))
+        assertEquals(RunStatus.PASSED, execute(local, create(environment = "stage")).status)
+        out.resolve("broken").writeText("")
+        assertEquals(RunStatus.FAILED, execute(local, create(environment = "stage")).status)
+    }
+
+    @Test fun `results from a build cache are not results of this run`() {
+        e2e.commit("run.sh" to "mkdir -p results; cat report.txt > results/r.xml", "report.txt" to "<testsuite timestamp='2026-01-01T10:00:00.000Z'>${case("A.x")}</testsuite>")
+        val run = execute(config())
+        assertEquals(RunStatus.ERROR, run.status)
+        assertContains(run.reason!!, "cache")
+    }
+
+    @Test fun `a screenshot goes to the test of its class`() {
+        e2e.tests(failed("CartTest.opens") + failed("OrderHistoryTest.opens"), "mkdir shots; echo cart > shots/CartTest.opens.png; echo order > shots/OrderHistoryTest.opens.png")
+        val run = execute(config(e2e = ", artifacts: shots"))
+        assertEquals(listOf("CartTest.opens.png", "OrderHistoryTest.opens.png"), store.results(run.id).map { it.result.attachments.single().substringAfterLast('/') })
+    }
+
+    @Test fun `a secret in the start command is masked`() {
+        val run = execute(config(e2e = ", secrets: [API_TOKEN]", rest = "environments:\n  local: { folder: web, start: echo tok-12345 }"), create(environment = "local"))
+        assertContains(log(run, "application"), "$ echo ***")
     }
 }

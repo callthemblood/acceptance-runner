@@ -52,9 +52,11 @@ class RunQueueTest {
         val cleaned = CopyOnWriteArrayList<Pair<Long, ProjectConfig?>>()
         val atOnce = AtomicInteger(); val most = AtomicInteger()
         @Volatile var finish = true
+        @Volatile var failWith: Throwable? = null
 
         override suspend fun execute(run: Run, config: ProjectConfig, configDir: Path, emit: (RunEvent) -> Unit): Run {
             order += run.id
+            failWith?.let { failWith = null; throw it }
             most.accumulateAndGet(atOnce.incrementAndGet(), ::maxOf)
             fun end(status: RunStatus): Run {
                 val done = run.copy(status = status, finishedAt = Instant.now())
@@ -190,5 +192,23 @@ class RunQueueTest {
             listOf(RunEvent.StageChanged(StageState(Stage.TESTS, StageStatus.RUNNING)), RunEvent.Progress(1, 0, 0, null), RunEvent.Log("tests", 0, "first")), all.dropLast(1),
         )
         assertTrue(file.readText().isNotEmpty())
+    }
+
+    @Test fun `a crash inside one run does not stop the queue`() = runBlocking {
+        approve(); work.failWith = OutOfMemoryError("test")
+        val first = queue.submit(request()).id; val second = queue.submit(request()).id
+        queue.start(scope)
+        awaitStatus(second, RunStatus.PASSED)
+        assertEquals(RunStatus.ERROR, store.get(first)!!.status)
+    }
+
+    @Test fun `a run that cannot be stored does not stop the queue`() = runBlocking {
+        approve()
+        val first = queue.submit(request()).id; val second = queue.submit(request()).id
+        db.update("CREATE TRIGGER full BEFORE UPDATE ON runs WHEN NEW.id = $first BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        queue.start(scope)
+        awaitStatus(second, RunStatus.PASSED)
+        delay(100)
+        assertEquals(1, work.order.count { it == first })
     }
 }

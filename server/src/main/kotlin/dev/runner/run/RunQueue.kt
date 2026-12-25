@@ -39,6 +39,8 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
     private val events = RunEvents { id -> store.get(id)?.takeIf { !it.status.isActive }?.let { RunEvent.Finished(it.status, it.reason) } }
     private val added = Channel<Unit>(Channel.CONFLATED)
     private var current: Pair<Long, Job>? = null
+    /** Runs whose end could not be stored. They wait for the next start of Runner. */
+    private val unstored = mutableSetOf<Long>()
 
     fun submit(request: RunRequest): Run {
         val project = projects.get(request.projectId) ?: throw NotFound("Project")
@@ -72,14 +74,19 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
                 synchronized(this@RunQueue) {
                     current = null
                     // A stop can come before the first step. The queue must not take this run again.
-                    store.get(id)?.takeIf { it.status.isActive }?.let { end(it, RunStatus.STOPPED, null) }
+                    try {
+                        store.get(id)?.takeIf { it.status.isActive }?.let { end(it, RunStatus.STOPPED, null) }
+                    } catch (e: Exception) {
+                        LOG.error("The end of run $id could not be stored", e)
+                        unstored += id
+                    }
                 }
             }
         }
     }
 
     @Synchronized private fun next(scope: CoroutineScope): Pair<Long, Job>? {
-        val run = store.withStatus(RunStatus.QUEUED).firstOrNull() ?: return null
+        val run = store.withStatus(RunStatus.QUEUED).firstOrNull { it.id !in unstored } ?: return null
         val job = scope.launch { execute(run) }
         return (run.id to job).also { current = it }
     }
@@ -99,10 +106,12 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
         block()
     } catch (_: CancellationException) {
         // Stopped.
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        // Whatever goes wrong in one run, the next one must still get its turn.
         val expected = e is InvalidConfig || e is NotFound || e is IOException
         if (!expected) LOG.error("Run ${run.id} failed inside Runner", e)
-        end(run, RunStatus.ERROR, if (e is IOException) "runner.yaml cannot be read: ${e.message}" else e.message)
+        val reason = when { e is IOException -> "runner.yaml cannot be read: ${e.message}"; expected -> e.message; else -> "Runner itself failed: ${e.message ?: e.javaClass.simpleName}" }
+        try { end(run, RunStatus.ERROR, reason) } catch (again: Exception) { LOG.error("The end of run ${run.id} could not be stored", again) }
     }
 
     private fun end(run: Run, status: RunStatus, reason: String?) {

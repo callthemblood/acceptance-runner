@@ -4,6 +4,8 @@ import dev.runner.config.EnvironmentConfig
 import dev.runner.config.FolderConfig
 import dev.runner.config.FolderUse
 import dev.runner.config.ProjectConfig
+import dev.runner.config.StartMode
+import dev.runner.env.ComposeProject
 import dev.runner.env.EnvironmentException
 import dev.runner.env.EnvironmentManager
 import dev.runner.env.StartedEnvironment
@@ -79,6 +81,7 @@ class RunExecutor(
         } catch (e: Exception) {
             LOG.warn("The environment of run {} could not be stopped: {}", run.id, e.message)
         }
+        if (work.exists()) ComposeProject(run.id, work.toRealPath().resolve(".runner"), processes).let { it.tearDown(it.variables(emptyMap())) {} }
         delete(work)
         Unit
     }
@@ -93,6 +96,7 @@ class RunExecutor(
         private val folders by lazy { run.refs.associate { it.folder to (config.folders[it.folder] ?: throw RunFailed("Folder ${it.folder} is no longer in runner.yaml.")) } }
         private val environment: EnvironmentConfig? by lazy { run.environment?.let { config.environments[it] ?: throw RunFailed("Environment $it is no longer in runner.yaml.") } }
         private val copies by lazy { Copies.plan(work, run.refs.map { it to folders.getValue(it.folder) }) }
+        private val compose = ComposeProject(run.id, work.resolve(".runner").createDirectories(), processes)
         private var started: StartedEnvironment? = null
 
         suspend fun perform(): Run {
@@ -104,10 +108,11 @@ class RunExecutor(
             } catch (e: Exception) {
                 val expected = e is RunFailed || e is GitException || e is EnvironmentException || e is ReportException
                 if (!expected) LOG.error("Run ${run.id} failed inside Runner", e)
-                RunStatus.ERROR to mask.apply(if (expected) e.message!! else "Runner itself failed: ${e.message ?: e.javaClass.simpleName}")
+                RunStatus.ERROR to mask.apply(compose.refusal() ?: if (expected) e.message!! else "Runner itself failed: ${e.message ?: e.javaClass.simpleName}")
             }
             withContext(NonCancellable) {
                 started?.stop()
+                compose.tearDown(compose.variables(computerPath())) { log.write(APPLICATION_LOG, it) }
                 log.close()
                 if (!delete(work)) LOG.warn("Some files in {} could not be deleted", work)
                 run = run.copy(status = status, reason = reason, stages = run.stages.ended(), finishedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS))
@@ -131,8 +136,8 @@ class RunExecutor(
 
             if (environment?.start == null) skip(Stage.STARTUP)
             else stage(Stage.STARTUP) {
-                log.write(APPLICATION_LOG, "$ ${environment.start}")
-                started = environments.start(run.id, environment, environmentDir(), environmentVariables(), mask) { log.write(APPLICATION_LOG, it) }
+                log.write(APPLICATION_LOG, "$ ${mask.apply(environment.start)}")
+                started = environments.start(compose, environment, environmentDir(), environmentVariables(), mask) { log.write(APPLICATION_LOG, it) }
             }
 
             val reportDir = output.resolve("report").createDirectories()
@@ -143,14 +148,20 @@ class RunExecutor(
             fun reports() = findFiles(dir, command.resultsGlob).filter { it.getLastModifiedTime() != before[it] }
 
             var code = 0
+            var testsStart = Instant.now()
             stage(Stage.TESTS) {
                 tests.install?.let { command("install command of ${run.testsFolder}", it, run.testsFolder, TESTS_LOG) }
+                testsStart = Instant.now()
                 code = runTests(tests, command, ::reports)
             }
             var results = emptyList<LabeledResult>()
             stage(Stage.REPORT) {
+                compose.refusal()?.let { throw RunFailed(it) }
+                if (reports().any { JUnitReport.isOlderThan(it, testsStart) }) {
+                    throw RunFailed("The build tool gave earlier results from its cache instead of running the tests. For Gradle, add --rerun after the test task.")
+                }
                 val read = keepAttachments(JUnitReport.read(reports()), tests, dir, reportDir).map(::masked)
-                results = FailureClassifier(store).label(run, config.knownFailures, read)
+                results = FailureClassifier(store).label(run, config.knownFailures, read, sameApplication = environment?.start != null || (environment == null && folders.values.any { it.start == StartMode.BY_TESTS }))
                 store.saveResults(run.id, results)
             }
             return outcome(code, results)
@@ -160,6 +171,8 @@ class RunExecutor(
             val new = results.count { it.label == FailureLabel.NEW }
             return when {
                 new > 0 -> RunStatus.FAILED to if (new == 1) "1 new failure." else "$new new failures."
+                // A shell adds 128 to the number of the signal that ended a command.
+                code > 128 -> RunStatus.ERROR to "The test command was ended from outside (code $code), so some tests may not have run."
                 results.any { it.result.status == TestStatus.FAILED } -> RunStatus.PASSED to null
                 code != 0 -> RunStatus.ERROR to "The test command ended with code $code, but no test failed."
                 results.none { it.result.status == TestStatus.PASSED } -> RunStatus.FAILED to "No tests were executed."
@@ -222,15 +235,17 @@ class RunExecutor(
             for (key in folders.keys) put("RUNNER_DIR_" + key.uppercase().replace(Regex("[^A-Z0-9]"), "_"), directory(key).toString())
             environment?.url?.let { put("RUNNER_URL", it) }
         }
-        private fun variables(folder: FolderConfig) = settings(folder.envFile, folder.secrets).values + common()
+        private fun computerPath() = mapOf("PATH" to computer["PATH"].orEmpty().ifEmpty { System.getenv("PATH").orEmpty() })
+        private fun variables(folder: FolderConfig) = compose.variables(computerPath() + settings(folder.envFile, folder.secrets).values + common())
         private fun environmentVariables(): Map<String, String> = environment!!.let { env ->
-            env.folder?.let(folders::get)?.let(::variables).orEmpty() + settings(env.envFile, env.secrets).values + common()
+            val folder = env.folder?.let(folders::get)?.let { settings(it.envFile, it.secrets).values }.orEmpty()
+            compose.variables(computerPath() + folder + settings(env.envFile, env.secrets).values + common())
         }
 
         suspend fun cleanUpEnvironment() {
-            val env = environment ?: return
-            val dir = environmentDir()
-            if (dir.exists()) environments.cleanUp(run.id, env, dir, environmentVariables())
+            val env = environment
+            val begun = run.stages.any { it.stage == Stage.STARTUP && it.status != StageStatus.WAITING && it.status != StageStatus.SKIPPED }
+            if (env != null && begun && environmentDir().exists()) environments.cleanUp(env, environmentDir(), environmentVariables())
         }
 
         // Commands
@@ -245,7 +260,7 @@ class RunExecutor(
             val list = if (tests.framework == "playwright") ListProgress() else null
             fun show(counts: TestCounts) = emit(RunEvent.Progress(counts.passed, counts.failed, counts.skipped, counts.total))
             log.write(TESTS_LOG, "$ ${mask.apply(command.command)}")
-            val process = processes.start(CommandSpec(command.command, directory(run.testsFolder), variables(tests) + command.env), mask) { line ->
+            val process = processes.start(CommandSpec(command.command, directory(run.testsFolder), command.defaults + variables(tests) + command.env), mask) { line ->
                 log.write(TESTS_LOG, line)
                 list?.read(line)?.let(::show)
             }
@@ -271,8 +286,10 @@ class RunExecutor(
             val failed = results.filter { it.status == TestStatus.FAILED }
             val artifacts = tests.artifacts?.let { findFiles(dir, it) }.orEmpty().groupBy { file ->
                 val path = plain(dir.relativize(file).toString())
-                failed.filter { plain(it.name.substringAfterLast(" › ").substringAfterLast('.')).let { name -> name.isNotEmpty() && name in path } }
-                    .maxByOrNull { it.name.length } ?: failed.singleOrNull()
+                fun mentions(text: String) = plain(text).let { it.isNotEmpty() && it in path }
+                failed.filter { mentions(it.name.substringAfterLast(" › ").substringAfterLast('.')) }
+                    // Two classes may have a method of the same name.
+                    .maxWithOrNull(compareBy({ mentions(it.name.substringBeforeLast('.').substringAfterLast('.')) }, { it.name.length })) ?: failed.singleOrNull()
             }
             return results.mapIndexed { i, result ->
                 if (result.status != TestStatus.FAILED) return@mapIndexed result.copy(attachments = emptyList())

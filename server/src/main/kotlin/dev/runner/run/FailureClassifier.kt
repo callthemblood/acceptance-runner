@@ -6,8 +6,9 @@ import dev.runner.tests.TestResult
 import dev.runner.tests.TestStatus
 
 class FailureClassifier(private val store: RunStore) {
-    fun label(run: Run, known: List<KnownFailure>, results: List<TestResult>): List<LabeledResult> {
-        val passedBefore by lazy { store.passedOnSameCommits(run) }
+    /** [sameApplication]: the commits say what was tested. They do not for an address where someone else deploys. */
+    fun label(run: Run, known: List<KnownFailure>, results: List<TestResult>, sameApplication: Boolean): List<LabeledResult> {
+        val passedBefore by lazy { if (sameApplication) store.passedOnSameCommits(run) else emptySet() }
         return results.map { result ->
             LabeledResult(result, when {
                 result.status != TestStatus.FAILED -> null

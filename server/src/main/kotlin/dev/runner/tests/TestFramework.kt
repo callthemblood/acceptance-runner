@@ -11,8 +11,8 @@ sealed interface Selection {
     @Serializable @SerialName("names") data class Names(val names: List<String>) : Selection
 }
 
-/** [resultsGlob] is relative to the folder, or absolute. */
-data class TestCommand(val command: String, val env: Map<String, String>, val resultsGlob: String)
+/** [resultsGlob] is relative to the folder, or absolute. The project's own settings win over [defaults], and [env] wins over them. */
+data class TestCommand(val command: String, val env: Map<String, String>, val resultsGlob: String, val defaults: Map<String, String> = emptyMap())
 
 /** Knows how to choose tests and where a framework leaves its JUnit XML. */
 interface TestFramework {
@@ -46,7 +46,9 @@ private object Selenium : TestFramework {
     private fun MatchResult.isAlone() = groupValues[2].trim('"', '\'').isEmpty() && groupValues[3].trim('"', '\'').isEmpty()
 
     private fun filter(match: MatchResult, names: List<String>): String {
-        val (option, before, after) = match.destructured
+        val option = match.groupValues[1]
+        // The names are quoted here. Quotes from the file would make the shell read them differently.
+        val (before, after) = match.groupValues.drop(2).map { it.replace(Regex("[\"']"), "") }
         val patterns = names.map(::pattern).distinct()
         if (match.isAlone()) return patterns.joinToString(" ") { listOf(option, quoted(it)).filter(String::isNotEmpty).joinToString(" ") }
         // Maven separates the method with a hash.
@@ -65,6 +67,7 @@ private object Playwright : TestFramework {
     private const val SEPARATOR = " › "
     private val PROJECT = Regex("""^\[[^]]*]$""")
 
+    /** With CI set, the usual configuration starts its own web server and never tests one that already runs on the port. */
     override fun command(folder: FolderConfig, selection: Selection, reportDir: Path): TestCommand {
         val run = folder.run.orEmpty()
         val report = reportDir.resolve("junit.xml").toString()
@@ -74,7 +77,7 @@ private object Playwright : TestFramework {
             append(" --reporter=list,junit")
             if (selection is Selection.Names) append(" --grep ").append(quoted(selection.names.map(::pattern).distinct().joinToString("|")))
         }
-        return TestCommand(command, mapOf("PLAYWRIGHT_JUNIT_OUTPUT_FILE" to report), report)
+        return TestCommand(command, mapOf("PLAYWRIGHT_JUNIT_OUTPUT_FILE" to report), report, defaults = mapOf("CI" to "1"))
     }
 
     /** Playwright matches the titles joined with spaces, without the marks used in a report. */

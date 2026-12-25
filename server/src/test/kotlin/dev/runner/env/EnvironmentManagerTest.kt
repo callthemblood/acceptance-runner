@@ -15,7 +15,6 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
 import kotlin.io.path.readText
@@ -47,15 +46,14 @@ class EnvironmentManagerTest {
     private fun freeUrl() = "http://127.0.0.1:${ServerSocket(0).use { it.localPort }}/"
 
     private suspend fun start(env: EnvironmentConfig, variables: Map<String, String> = emptyMap()) =
-        manager.start(42, env, dir, variables, SecretMask(emptyList())) { lines += it }
+        manager.start(ComposeProject(42, dir.resolve("tools"), ProcessRunner()), env, dir, variables, SecretMask(emptyList())) { lines += it }
     private fun failureOf(env: EnvironmentConfig, variables: Map<String, String> = emptyMap()) =
         runBlocking { assertFailsWith<EnvironmentException> { start(env, variables) }.message!! }
     private fun variablesIn(file: String) = dir.resolve(file).readLines().associate { it.substringBefore('=') to it.substringAfter('=') }
 
-    @Test fun `start and stop use a project name of their own`() = runBlocking {
-        start(EnvironmentConfig(start = "env > started", stop = "env > stopped"), mapOf("COMPOSE_PROJECT_NAME" to "mine", "TOKEN" to "x")).stop()
-        assertEquals("runner-42", variablesIn("started")["COMPOSE_PROJECT_NAME"])
-        assertEquals("runner-42", variablesIn("stopped")["COMPOSE_PROJECT_NAME"])
+    @Test fun `start and stop get the variables`() = runBlocking {
+        start(EnvironmentConfig(start = "env > started", stop = "env > stopped"), mapOf("TOKEN" to "x")).stop()
+        assertEquals("x", variablesIn("started")["TOKEN"])
         assertEquals("x", variablesIn("stopped")["TOKEN"])
     }
 
@@ -112,49 +110,4 @@ class EnvironmentManagerTest {
         assertFalse(dir.resolve("stopped").exists())
     }
 
-    @Test fun `clean up runs the stop command with the same project name`() = runBlocking {
-        manager.cleanUp(42, EnvironmentConfig(start = "x", stop = "env > stopped"), dir, emptyMap())
-        assertEquals("runner-42", variablesIn("stopped")["COMPOSE_PROJECT_NAME"])
-    }
-
-    // The user's own containers and databases
-
-    /** Puts a `docker` that answers `config` with [config] and writes down every call. */
-    private fun fakeDocker(config: String): Map<String, String> {
-        val bin = dir.resolve("bin").createDirectories()
-        dir.resolve("config.json").writeText(config)
-        val docker = bin.resolve("docker")
-        docker.writeText("#!/bin/sh\necho \"\$COMPOSE_PROJECT_NAME: \$*\" >> '$dir/calls'\ncase \"\$*\" in *config*) echo 'a warning' >&2; cat '$dir/config.json';; *logs*) echo 'api | hello';; esac\n")
-        docker.toFile().setExecutable(true)
-        return mapOf("PATH" to "$bin:${System.getenv("PATH")}")
-    }
-    private fun calls() = dir.resolve("calls").takeIf { it.exists() }?.readLines().orEmpty()
-
-    @Test fun `a volume with a fixed name is refused before anything starts`() {
-        val docker = fakeDocker("""{ "volumes": { "own": { "name": "runner-42_own" }, "db": { "name": "shop-data" } } }""")
-        val message = failureOf(EnvironmentConfig(start = "docker compose -f dev.yaml up -d", stop = "docker compose -f dev.yaml down -v"), docker)
-        assertContains(message, "shop-data")
-        assertEquals(listOf("runner-42: compose -f dev.yaml config --format json"), calls())
-    }
-
-    @Test fun `a project name in the command is refused`() {
-        for (command in listOf("docker compose -p shop up -d", "docker-compose --project-name=shop up", "COMPOSE_PROJECT_NAME=shop docker compose up")) {
-            assertContains(failureOf(EnvironmentConfig(start = command)), "project name")
-        }
-        assertContains(failureOf(EnvironmentConfig(start = "docker compose up", stop = "docker compose -p shop down -v")), "project name")
-        assertEquals(emptyList(), calls())
-    }
-
-    @Test fun `ports are not a project name, and application logs are kept`() = runBlocking {
-        val docker = fakeDocker("""{ "volumes": { "db": { "name": "runner-42_db" }, "shared": { "name": "cache", "external": true } } }""")
-        start(EnvironmentConfig(start = "docker compose up -d", stop = "docker compose down -v"), docker).stop()
-        assertEquals(listOf("config --format json", "up -d", "logs --no-color --tail 2000", "down -v").map { "runner-42: compose $it" }, calls())
-        assertContains(lines, "api | hello")
-    }
-
-    @Test fun `compose without a stop command is still taken down`() = runBlocking {
-        val docker = fakeDocker("{}")
-        start(EnvironmentConfig(start = "docker compose -f dev.yaml up -d"), docker).stop()
-        assertEquals("runner-42: compose -f dev.yaml down -v", calls().last())
-    }
 }
