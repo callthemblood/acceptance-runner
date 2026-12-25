@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useState } from 'react';
-import { NavLink, Route, Routes } from 'react-router';
+import { useEffect, useState } from 'react';
+import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { ApiError } from './api/client';
 import { Configuration } from './pages/Configuration/Configuration';
 import { Coverage } from './pages/Coverage/Coverage';
@@ -16,12 +16,19 @@ const TABS = [['/', 'New run'], ['/current', 'Current run'], ['/history', 'Histo
 
 function Header() {
   const { projects, project, choose } = useProject();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  // A run belongs to its project, so its page is left before another project is chosen.
+  const [next, setNext] = useState<number | null>(null);
+  const onRun = pathname.startsWith('/runs/');
+  const change = (id: number) => { if (onRun) navigate('/history'); setNext(id); };
+  useEffect(() => { if (next !== null && !onRun) { choose(next); setNext(null); } }, [next, onRun]);
   return (
     <header className="top">
       <strong className="brand">Runner</strong>
       <nav aria-label="Sections">{TABS.map(([to, name]) => <NavLink key={to} to={to} end={to === '/'}>{name}</NavLink>)}</nav>
       <label className="row"><span className="quiet">Project</span>
-        <select style={{ width: 'auto' }} value={project.id} onChange={(e) => choose(Number(e.target.value))}>
+        <select style={{ width: 'auto' }} value={project.id} onChange={(e) => change(Number(e.target.value))}>
           {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </label>

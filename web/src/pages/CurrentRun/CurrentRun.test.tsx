@@ -92,6 +92,17 @@ test('a run that ended early says why', async () => {
   expect(FakeEventSource.opened).toHaveLength(0);
 });
 
+test('a run of another project switches to it, and another project leaves the run', async () => {
+  const projects = [{ id: 1, name: 'First', configPath: '/a/runner.yaml' }, { id: 2, name: 'Second', configPath: '/b/runner.yaml' }];
+  fakeApi({ projects, runs: [run({ projectId: 2 })] });
+  const user = openApp('/runs/7');
+  expect(await screen.findByRole('heading', { name: 'Run 7' })).toBeVisible();
+  expect(screen.getByLabelText('Project')).toHaveDisplayValue('Second');
+  await user.selectOptions(screen.getByLabelText('Project'), 'First');
+  expect(await screen.findByRole('heading', { name: 'History' })).toBeVisible();
+  expect(screen.getByLabelText('Project')).toHaveDisplayValue('First');
+});
+
 test('Current run opens the active run, or offers to start one', async () => {
   fakeApi({ runs: [running(), run({ id: 127 })] });
   openApp('/current');
@@ -126,7 +137,7 @@ test('the report shows what was run and its numbers', async () => {
   expect(tile('Speed', 'Average test')).toHaveTextContent('4.0 s▲ 960 ms vs run 6');
   expect(tile('Speed', 'Slowest test')).toHaveTextContent('44 spdf');
   expect(tile('Pages and network', 'Average page load')).toHaveTextContent('850 ms700 loads');
-  expect(tile('Pages and network', 'Failed requests')).toHaveTextContent('31 without an answer or 5xx');
+  expect(tile('Pages and network', 'Failed requests')).toHaveTextContent('31 with 5xx or no answer');
 });
 
 test('failures are repeated on their own, all or one', async () => {
@@ -172,7 +183,7 @@ test('a bug report leaves title and description empty', async () => {
   const user = openApp('/runs/7');
   await user.click(await screen.findByRole('button', { name: 'Bug report for CartTest.pays' }));
   const text = await screen.findByRole('document', { name: 'Report' });
-  expect(text).toHaveTextContent('TitleDescriptionSteps to reproduceOpen /cartClick "pay" <b>Expected resultPaidActual resultErrorErrorNetwork: Boom');
+  expect(text).toHaveTextContent('TitleDescriptionSteps to reproduceOpen /cartClick "pay" <b>Expected resultPaidActual resultErrorErrorNetwork: POST /api/pay → 500 Internal Server Error');
   expect(text).toHaveTextContent('POST /api/pay → 500 Internal Server Error');
   const copied: Record<string, Blob>[] = [];
   vi.stubGlobal('ClipboardItem', class { constructor(readonly parts: Record<string, Blob>) {} });

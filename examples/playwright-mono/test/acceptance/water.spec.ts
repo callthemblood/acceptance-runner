@@ -1,12 +1,17 @@
-import { expect, test } from '@playwright/test';
-
-test.beforeEach(async ({ page }) => { await page.goto('/'); });
+import { test } from '@playwright/test';
+import { WaterPage } from './pages/WaterPage';
 
 test('starts with the whole goal', async ({ page }) => {
-  await expect(page.getByRole('status')).toHaveText('3 to go');
+  const water = new WaterPage(page);
+  await water.open();
+  await water.expectStatus('3 to go');
 });
 
 test('reaches the goal', async ({ page }) => {
-  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Add a glass' }).click();
-  await expect(page.getByRole('status')).toHaveText('Goal reached');
+  const water = new WaterPage(page);
+  await water.open();
+  for (const left of ['2 to go', '1 to go', 'Goal reached']) {
+    await water.addGlass();
+    await water.expectStatus(left);
+  }
 });

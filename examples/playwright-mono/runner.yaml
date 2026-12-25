@@ -16,3 +16,7 @@ folders:
     framework: playwright
     install: npm ci
     run: npx playwright test
+    page_objects: pages
+    trace: on
+presets:
+  - { name: Quick check, tests: acceptance, branches: { app: main } }

@@ -6,7 +6,7 @@ import type { HistoryOutcome } from '../api/types';
 export const Tiles = ({ label, children }: { label: string; children: ReactNode }) => <dl className="tiles" aria-label={label}>{children}</dl>;
 
 export function Tile({ name, value, note, tone, mono }: { name: string; value: ReactNode; note?: ReactNode; tone?: 'good' | 'bad' | 'known' | undefined; mono?: boolean }) {
-  const long = typeof value === 'string' && value.length > 10;
+  const long = typeof value === 'string' && (value.length > 9 || /\S{9,}/.test(value));
   return (
     <div className={`tile ${tone ?? ''}`}>
       <dt>{name}</dt>
@@ -30,7 +30,7 @@ export function Bars({ label, items, show }: { label: string; items: { name: str
     <ul className="plain bars" aria-label={label}>
       {items.map((i) => (
         <li key={i.name} title={`${i.name}: ${show(i.value)}`}>
-          <span className="mono name">{i.name}</span>
+          <span className="mono name"><bdi dir="ltr">{i.name}</bdi></span>
           <span className="track" aria-hidden="true"><span style={{ width: `${Math.max(1, (100 * i.value) / most)}%` }} /></span>
           <span className="amount">{show(i.value)}{i.note && <span className="quiet"> {i.note}</span>}</span>
         </li>

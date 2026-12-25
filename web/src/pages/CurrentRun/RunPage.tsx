@@ -1,12 +1,12 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { api } from '../../api/client';
 import type { LogEvent, LogSource, Progress, Run } from '../../api/types';
 import { duration, isActive, STAGE, STATUS, when } from '../../components/runText';
 import { Chip, Dialog, Problem } from '../../components/ui';
 import { Tile, Tiles } from '../../components/tiles';
-import { useConfig } from '../../project/ProjectContext';
+import { useConfig, useProject } from '../../project/ProjectContext';
 import { useStartRun } from '../../run/useStartRun';
 import { BugReportDialog } from './BugReportDialog';
 import { Failures } from './Failures';
@@ -17,8 +17,12 @@ import { useRunEvents } from './useRunEvents';
 export function RunPage() {
   const id = Number(useParams().id);
   const { data: run, error } = useQuery({ queryKey: ['run', id], queryFn: () => api.run(id) });
+  // A notification or a link may open a run of another project.
+  const { projects, project, choose } = useProject();
+  const owner = projects.find((p) => p.id === run?.projectId)?.id ?? project.id;
+  useEffect(() => { if (owner !== project.id) choose(owner); }, [owner]);
   if (error) return <Problem error={error} />;
-  if (!run) return <p className="quiet">Loading…</p>;
+  if (!run || owner !== project.id) return <p className="quiet">Loading…</p>;
   return <Details key={id} run={run} />;
 }
 

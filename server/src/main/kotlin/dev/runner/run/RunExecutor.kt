@@ -332,7 +332,7 @@ class RunExecutor(
         // Results
 
         private fun masked(result: TestResult) = result.copy(
-            name = mask.apply(result.name), cause = result.cause?.let(mask::apply)?.take(MAX_CAUSE), details = result.details?.let(mask::apply)?.take(MAX_DETAILS),
+            name = mask.apply(result.name), cause = result.cause?.let(mask::apply)?.take(MAX_CAUSE), details = result.details?.replace("$work/", "")?.let(mask::apply)?.take(MAX_DETAILS),
         )
 
         /** Copies the files of failed tests next to the logs and gives their paths there. */

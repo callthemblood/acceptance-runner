@@ -7,6 +7,17 @@ import { Bars, Change, Tile, Tiles } from '../../components/tiles';
 const ms = (value: number) => seconds(value / 1000);
 const short = (name: string) => name.split(' › ').at(-1)!.split('.').at(-1)!;
 
+/** Folders of one repository share a branch and a commit. One tile is enough for them. */
+function branches(run: Run) {
+  const found = new Map<string, { folders: string; branch: string; sha: string | null }>();
+  for (const r of run.refs) {
+    const key = r.sha ? `${r.branch} ${r.sha}` : r.folder;
+    const same = found.get(key);
+    if (same) same.folders += ` and ${r.folder}`; else found.set(key, { folders: r.folder, branch: r.branch, sha: r.sha });
+  }
+  return [...found.values()];
+}
+
 /** What was run. Everything here is known before the first test. */
 export function ConfigTiles({ run, stats }: { run: Run; stats: RunStats | null | undefined }) {
   return (
@@ -15,7 +26,7 @@ export function ConfigTiles({ run, stats }: { run: Run; stats: RunStats | null |
       <Tiles label="Configuration">
         <Tile name="Tests" value={run.testsFolder} note={run.chosenTests !== null ? `${run.chosenTests} chosen` : 'All tests'} />
         <Tile name="Environment" value={run.environment ?? 'Started by the tests'} />
-        {run.refs.map((r) => <Tile key={r.folder} name={`Branch of ${r.folder}`} value={r.branch} note={r.sha && <span className="mono">{r.sha.slice(0, 10)}</span>} />)}
+        {branches(run).map((r) => <Tile key={r.folders} name={`Branch of ${r.folders}`} value={r.branch} note={r.sha && <span className="mono">{r.sha.slice(0, 10)}</span>} />)}
         {stats && stats.browsers.length > 0 && <Tile name="Browser" value={stats.browsers.join(', ')} note={[...stats.viewports, ...stats.platforms].join(', ')} />}
         <Tile name="Added" value={when(run.createdAt)} note={run.origin ?? 'Started by hand'} />
       </Tiles>
@@ -56,7 +67,7 @@ export function SpeedTiles({ stats: s }: { stats: RunStats }) {
         <Tile name="Slowest test" value={seconds(s.maxSeconds)} note={s.slowest[0] && short(s.slowest[0].name)} />
         <Tile name="Fastest test" value={seconds(s.minSeconds)} note={s.fastest && short(s.fastest.name)} />
         {s.perMinute !== null && <Tile name="Tests per minute" value={s.perMinute < 10 ? s.perMinute.toFixed(1) : Math.round(s.perMinute)} />}
-        {s.parallel !== null && <Tile name="At the same time" value={s.parallel.toFixed(1)} note="tests on average" />}
+        {s.parallel !== null && s.parallel >= 1.05 && <Tile name="At the same time" value={s.parallel.toFixed(1)} note="tests on average" />}
         <Tile name="All tests together" value={duration(s.testSeconds)} />
       </Tiles>
     </section>
@@ -87,7 +98,7 @@ export function PageTiles({ stats: s, framework }: { stats: RunStats; framework:
         {s.requests && <>
           <Tile name="Requests" value={s.requests.all} note={`${s.requests.api} by the page's code`} />
           {s.requests.apiAverageMs !== null && <Tile name="Average API answer" value={ms(s.requests.apiAverageMs)} />}
-          <Tile name="Failed requests" value={s.requests.failed} tone={s.requests.broken > 0 ? 'bad' : undefined} note={s.requests.failed > 0 ? `${s.requests.broken} without an answer or 5xx` : undefined} />
+          <Tile name="Failed requests" value={s.requests.failed} tone={s.requests.broken > 0 ? 'bad' : undefined} note={s.requests.failed > 0 ? `${s.requests.broken} with 5xx or no answer` : undefined} />
         </>}
         <Tile name="Measured in" value={`${s.measuredTests} of ${s.executed}`} note="tests" />
       </Tiles>

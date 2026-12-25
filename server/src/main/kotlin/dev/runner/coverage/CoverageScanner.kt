@@ -112,7 +112,13 @@ object CoverageScanner {
             while (i < code.bare.length && code.bare[i] != '\n' && code.bare[i] != ';') i = if (code.bare[i] in "({[") code.close(i) + 1 else i + 1
             i = maxOf(i + 1, start + 1)
         }
-        return starts.mapIndexed { n, (name, start) -> name to Code(code.text.substring(start, starts.getOrNull(n + 1)?.second ?: code.text.length)) }.groupBy({ it.first }, { it.second }).mapValues { it.value.first() }
+        // `this.save = page.getByTestId('save');` in a constructor says what the field is.
+        val filled = Regex("""\bthis\.(\w+)\s*=(?![=>])""").findAll(code.bare).map { match ->
+            val next = Regex(""";|\n\s*(?:this\.|})""").find(code.bare, match.range.last)?.range?.first ?: code.bare.length
+            match.groupValues[1] to code.text.substring(match.range.last + 1, next)
+        }.groupBy({ it.first }, { it.second })
+        return starts.mapIndexed { n, (name, start) -> name to code.text.substring(start, starts.getOrNull(n + 1)?.second ?: code.text.length) }
+            .groupBy({ it.first }, { it.second }).mapValues { (name, texts) -> Code((texts.take(1) + filled[name].orEmpty()).joinToString("\n")) }
     }
 
     private fun pagesOf(page: PageObject, pages: List<AppPage>, known: List<Element>): Set<Int> {

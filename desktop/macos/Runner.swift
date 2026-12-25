@@ -1,6 +1,7 @@
 // The macOS application: a window around the page that Runner's own server shows.
 // The server and its Java are inside the bundle. Closing the window leaves runs going; Quit ends them.
 import AppKit
+import UserNotifications
 import WebKit
 
 func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
@@ -102,8 +103,8 @@ final class Server {
     /// The server ends the active run, stops its application and then exits.
     func close() { try? input.fileHandleForWriting.close() }
 
-    func ask(_ path: String, _ done: @escaping (Data?) -> Void) {
-        var request = URLRequest(url: address.appendingPathComponent("api").appending(path: path))
+    func ask(_ path: String, query: [URLQueryItem] = [], _ done: @escaping (Data?) -> Void) {
+        var request = URLRequest(url: address.appendingPathComponent("api").appending(path: path).appending(queryItems: query))
         request.timeoutInterval = 3
         URLSession.shared.dataTask(with: request) { data, response, _ in
             let good = (response as? HTTPURLResponse)?.statusCode == 200
@@ -143,12 +144,79 @@ enum Updates {
     }
 }
 
+// MARK: - Notifications
+
+/// Tells when a run ends, also when the window is closed or another application is in front.
+final class RunWatch: NSObject, UNUserNotificationCenterDelegate {
+    private let server: Server
+    private let isShown: (Int) -> Bool
+    private let open: (Int) -> Void
+    private var active: Set<Int> = []
+    private var newest: Int?
+    /// Without it macOS slows down an application that has no visible window.
+    private var awake: NSObjectProtocol?
+
+    /// [isShown] says whether the user is looking at this run right now.
+    init(_ server: Server, isShown: @escaping (Int) -> Bool, open: @escaping (Int) -> Void) {
+        self.server = server; self.isShown = isShown; self.open = open
+        super.init()
+        UNUserNotificationCenter.current().delegate = self
+        look()
+    }
+
+    private func look() {
+        guard server.isRunning else { return }
+        server.ask("runs", query: [URLQueryItem(name: "days", value: "2")]) { [weak self] data in
+            guard let self else { return }
+            if let runs = data.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] }) { self.compare(runs) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.look() }
+        }
+    }
+
+    private func compare(_ runs: [[String: Any]]) {
+        let known = runs.compactMap { run in (run["id"] as? Int).map { ($0, run) } }
+        let going = Set(known.filter { ["QUEUED", "RUNNING"].contains($0.1["status"] as? String) }.map(\.0))
+        // Runs that ended before Runner was opened are not news.
+        if let newest {
+            for (id, run) in known where !going.contains(id) && (active.contains(id) || id > newest) { tell(id, run) }
+        }
+        newest = max(newest ?? 0, known.map(\.0).max() ?? 0)
+        if active.isEmpty && !going.isEmpty {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "A run is going")
+        } else if going.isEmpty, let awake {
+            ProcessInfo.processInfo.endActivity(awake)
+            self.awake = nil
+        }
+        active = going
+    }
+
+    private func tell(_ id: Int, _ run: [String: Any]) {
+        guard let status = run["status"] as? String, status != "STOPPED", !isShown(id) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Run \(id) " + (status == "PASSED" ? "passed" : status == "FAILED" ? "failed" : "could not finish")
+        let counts = run["counts"] as? [String: Int] ?? [:]
+        let result = counts.isEmpty ? nil : "\(counts["passed"] ?? 0) of \(counts.values.reduce(0, +)) tests passed."
+        content.body = [run["reason"] as? String, result].compactMap { $0 }.joined(separator: " ")
+        content.sound = .default
+        content.userInfo = ["run": id]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "run-\(id)", content: content, trigger: nil))
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) { done([.banner, .sound]) }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        if let id = response.notification.request.content.userInfo["run"] as? Int { DispatchQueue.main.async { self.open(id) } }
+        done()
+    }
+}
+
 // MARK: - Application
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private let server = Server()
     private var window: NSWindow!
     private var page: WKWebView!
+    private var watch: RunWatch?
     private var ready = false
     private var quitting = false
     private var updating: Process?
@@ -185,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         window.delegate = self
         let configuration = WKWebViewConfiguration()
         configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        configuration.userContentController.add(self, name: "runner")
         page = WKWebView(frame: .zero, configuration: configuration)
         page.navigationDelegate = self
         page.uiDelegate = self
@@ -206,6 +275,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 self.ready = true
                 self.page.load(URLRequest(url: self.server.address))
                 self.lookForUpdates(asked: false)
+                self.watch = RunWatch(self.server, isShown: { id in
+                    let path = self.page.url?.path
+                    return NSApp.isActive && self.window.isKeyWindow && (path == "/runs/\(id)" || path == "/current")
+                }, open: { id in
+                    self.page.load(URLRequest(url: self.server.address.appending(path: "runs/\(id)")))
+                    self.window.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                })
             } else if Date() < end {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.waitForServer(until: end) }
             } else { self.fail("Runner's server did not answer.", Server.lastLines) }
@@ -361,6 +438,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         if let url = saved.removeValue(forKey: ObjectIdentifier(download)) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
+    /// The page may not put a picture on the clipboard here, so it asks for that.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any], let text = body["copyImage"] as? String, let url = URL(string: text),
+              url.scheme == "http", isOwn(url) else { return }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            DispatchQueue.main.async {
+                guard let data, let picture = NSImage(data: data) else { NSSound.beep(); return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.writeObjects([picture])
+            }
+        }.resume()
+    }
+
     // Menu
 
     @objc private func reload() { page.reload() }
@@ -400,7 +490,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             item("Copy", #selector(NSText.copy(_:)), "c"), item("Paste", #selector(NSText.paste(_:)), "v"), item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ]))
         bar.addItem(menu("View", [
-            page("New Run", "/", "1"), page("Current Run", "/current", "2"), page("History", "/history", "3"), page("Configuration", "/configuration", "4"), line(),
+            page("New Run", "/", "1"), page("Current Run", "/current", "2"), page("History", "/history", "3"), page("Tests", "/tests", "4"), page("Coverage", "/coverage", "5"), page("Configuration", "/configuration", "6"), line(),
             item("Back", #selector(back), "[", target: self), item("Forward", #selector(forward), "]", target: self), item("Reload", #selector(reload), "r", target: self), line(),
             item("Actual Size", #selector(actualSize), "0", target: self), item("Zoom In", #selector(larger), "+", target: self), item("Zoom Out", #selector(smaller), "-", target: self), line(),
             item("Open in Browser", #selector(openInBrowser), "b", target: self),

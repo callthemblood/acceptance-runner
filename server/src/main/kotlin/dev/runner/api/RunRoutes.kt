@@ -29,6 +29,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.utils.io.ClosedWriteChannelException
 import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -73,7 +74,10 @@ fun Route.runRoutes(app: App) {
     get("/runs/{id}/events") {
         val events = app.queue.events(run(app).id)
         call.response.header(HttpHeaders.CacheControl, "no-store")
-        call.respondBytesWriter(ContentType.Text.EventStream) { send(events) { writeStringUtf8(it); flush() } }
+        call.respondBytesWriter(ContentType.Text.EventStream) {
+            // A closed page is the usual end, not an error.
+            try { send(events) { writeStringUtf8(it); flush() } } catch (_: ClosedWriteChannelException) { }
+        }
     }
     post("/runs/{id}/stop") {
         app.queue.stop(run(app).id)

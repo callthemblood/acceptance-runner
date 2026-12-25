@@ -34,8 +34,8 @@ git -C "$to/repos/tests" switch -q main
 
 repository playwright-mono tracker
 git -C "$to/repos/tracker" switch -q -c broken
-change "$to/repos/tracker/src/main.jsx" 's/Goal reached/Done/'
-commit "$to/repos/tracker" "Break the goal"
+change "$to/repos/tracker/vite.config.js" 's/ANSWER = 204/ANSWER = 500/'
+commit "$to/repos/tracker" "Break the server"
 git -C "$to/repos/tracker" switch -q main
 
 for example in selenium-multi playwright-mono; do

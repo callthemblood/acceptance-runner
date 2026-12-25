@@ -44,7 +44,7 @@ async function expectOneFailure(page: Page, name: RegExp, cause: RegExp) {
   const row = failures.getByRole('row', { name });
   await expect(row).toContainText(cause);
   await expect(row).toContainText('New');
-  await row.getByRole('button').click();
+  await row.getByRole('button', { name }).first().click();
   const picture = failures.getByRole('img').first();
   await expect(picture).toBeVisible();
   expect(await picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(100);
@@ -63,6 +63,10 @@ test.describe('two repositories, Selenium and Docker Compose', () => {
     await expect(status(page, 'Passed')).toBeVisible({ timeout: LONG });
     await page.getByRole('link', { name: 'History' }).click();
     await expect(page.getByRole('table', { name: 'Runs' }).getByRole('row').nth(1)).toContainText('3 of 3 passed');
+    await page.getByRole('table', { name: 'Runs' }).getByRole('link', { name: /^Report of run/ }).first().click();
+    // The tests of the example tell Runner what they did.
+    await expect(page.getByLabel('Pages and network')).toContainText('Average page load');
+    await expect(page.getByLabel('Configuration', { exact: true })).toContainText('Chrome');
     expect(containers()).toEqual([]);
   });
 
@@ -122,5 +126,51 @@ test.describe('one repository and Playwright', () => {
     await startRun(page);
     await expectOneFailure(page, /reaches the goal/, /toHaveText/);
     await expect(page.getByRole('link', { name: 'trace.zip' })).toBeVisible();
+
+    await page.getByRole('main').getByRole('button', { name: 'Bug report' }).first().click();
+    const report = page.getByRole('document', { name: 'Report' });
+    await expect(report).toContainText('Click "water-add"');
+    await expect(report).toContainText(/POST .*\/api\/glasses → 500 Internal Server Error/);
+    await page.getByRole('button', { name: 'Close' }).click();
+  });
+
+  test('only the failed test runs again, and a mark makes it a known failure', async ({ page }) => {
+    await openProject(page, 'new', file);
+    await page.getByRole('link', { name: 'History' }).click();
+    await page.getByRole('table', { name: 'Runs' }).getByRole('link', { name: /^Report of run/ }).first().click();
+    await page.getByRole('button', { name: 'Repeat 1 failed' }).click();
+    await expect(page.getByLabel('Results')).toContainText('New failures1', { timeout: LONG });
+    await expect(page.getByLabel('Results')).toContainText('Passed0of 1');
+
+    await page.getByRole('link', { name: 'Tests', exact: true }).click();
+    await page.getByRole('row', { name: /reaches the goal/ }).getByRole('combobox').selectOption({ label: 'Known failure' });
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect.poll(() => readFileSync(file, 'utf8')).toMatch(/known_failures:[\s\S]*reaches the goal/);
+    await page.getByRole('link', { name: 'History' }).click();
+    await page.getByRole('table', { name: 'Runs' }).getByRole('link', { name: /^Report of run/ }).first().click();
+    await page.getByRole('button', { name: 'Repeat run' }).click();
+    await expect(status(page, 'Passed')).toBeVisible({ timeout: LONG });
+    await expect(page.getByLabel('Results')).toContainText('Known failures1');
+  });
+
+  test('coverage shows the page that no test opens', async ({ page }) => {
+    await openProject(page, 'new', file);
+    await page.getByRole('link', { name: 'Coverage' }).click();
+    await page.getByRole('button', { name: /^Scan/ }).click();
+    const pages = page.getByRole('table', { name: 'Pages' });
+    await expect(pages.getByRole('row', { name: /\/history/ })).toContainText('1 of 1');
+    await expect(pages.getByRole('row', { name: /\/settings/ })).toContainText('No tests');
+  });
+
+  test('a run is saved and started again', async ({ page }) => {
+    await openProject(page, 'new', file);
+    await page.getByRole('link', { name: 'New run' }).click();
+    await page.getByRole('button', { name: /Save this run/ }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Name').fill('Quick check');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('row', { name: /Quick check/ }).getByRole('button', { name: 'Start Quick check' }).click();
+    await expect(page.getByRole('heading', { name: /^Run \d+$/ })).toBeVisible();
+    await expect(status(page, 'Passed')).toBeVisible({ timeout: LONG });
   });
 });

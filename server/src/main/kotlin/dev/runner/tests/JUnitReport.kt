@@ -96,10 +96,17 @@ object JUnitReport {
             status = when { failure != null -> TestStatus.FAILED; case.child("skipped") != null -> TestStatus.SKIPPED; else -> TestStatus.PASSED },
             seconds = case.getAttribute("time").replace(",", "").toDoubleOrNull() ?: 0.0,
             cause = failure?.let { cause(it.getAttribute("message"), text.orEmpty()) },
-            details = text?.ifBlank { null },
+            details = text?.let(::plainDetails)?.ifBlank { null },
             attachments = case.child("system-out")?.textContent.orEmpty().let(ATTACHMENT::findAll)
                 .map { file.toAbsolutePath().parent.resolve(it.groupValues[1]).normalize().toString() }.distinct().toList(),
         )
+    }
+
+    /** Playwright adds rulers and a list of attachments, which Runner shows in its own way. */
+    private fun plainDetails(text: String): String {
+        if ('─' !in text) return text
+        val lines = text.substringBefore("\n    attachment #1").lines().map { it.replace(Regex(" ?─{3,}$"), "").trimEnd() }
+        return lines.drop(if (lines.first().contains(" › ")) 1 else 0).joinToString("\n").trimIndent().trim('\n')
     }
 
     private fun cause(message: String, text: String): String {

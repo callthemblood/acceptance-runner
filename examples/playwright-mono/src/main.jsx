@@ -1,17 +1,16 @@
-import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { BrowserRouter, NavLink, Route, Routes } from 'react-router';
+import { HistoryPage } from './HistoryPage';
+import { SettingsPage } from './SettingsPage';
+import { WaterPage } from './WaterPage';
 
-const GOAL = 3;
-
-function Tracker() {
-  const [glasses, setGlasses] = useState(0);
-  return (
-    <main>
-      <h1>Water today</h1>
-      <p role="status">{glasses >= GOAL ? 'Goal reached' : `${GOAL - glasses} to go`}</p>
-      <button type="button" onClick={() => setGlasses(glasses + 1)}>Add a glass</button>
-    </main>
-  );
-}
-
-createRoot(document.getElementById('root')).render(<Tracker />);
+createRoot(document.getElementById('root')).render(
+  <BrowserRouter>
+    <nav><NavLink to="/">Today</NavLink> <NavLink to="/history">History</NavLink> <NavLink to="/settings">Settings</NavLink></nav>
+    <Routes>
+      <Route path="/" element={<WaterPage />} />
+      <Route path="/history" element={<HistoryPage />} />
+      <Route path="/settings" element={<SettingsPage />} />
+    </Routes>
+  </BrowserRouter>,
+);

@@ -170,6 +170,16 @@ class CoverageTest {
         assertEquals(listOf(PageTest("goals.spec.ts › left", "element")), coverage.pages.single { it.path == "/" }.tests)
     }
 
+    @Test fun `fields that the constructor fills`() {
+        app.file("package.json", "{}")
+        app.file("src/main.jsx", "createRoot(x).render(<BrowserRouter><Routes><Route path=\"/goals\" element={<Goals/>} /></Routes></BrowserRouter>);\nfunction Goals() { return <p><i data-testid=\"goal\" /><i data-testid=\"other\" /></p>; }")
+        tests.file("playwright.config.ts", "export default {}")
+        tests.file("goals.spec.ts", "test('shows', async ({ page }) => { const goals = new GoalsPage(page); await goals.check(); });")
+        tests.file("pages/goals.ts", "export class GoalsPage {\n  readonly goal: Locator;\n  readonly other: Locator;\n\n  constructor(private page: Page) {\n    this.goal = page.getByTestId('goal');\n    this.other = page\n      .getByTestId('other');\n  }\n  async check() { await expect(this.goal).toBeVisible(); }\n  async rest() { await this.other.click(); }\n}")
+        val coverage = CoverageScanner.scan(listOf(CoverageScanner.App("web", app, null, "data-testid")), CoverageScanner.Tests(tests, "pages"), "now", emptyMap())
+        assertEquals(mapOf("goal" to listOf("goals.spec.ts › shows"), "other" to emptyList()), coverage.pages.single().elements.associate { it.id to it.tests })
+    }
+
     @Test fun `steps are read from the code when nothing was recorded`() {
         tests.file("CartTest.kt", """
             package demo

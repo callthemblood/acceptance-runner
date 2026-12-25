@@ -18,7 +18,7 @@ function parts(report: BugReport): Part[] {
     out.push(f.steps.length > 0 ? { list: f.steps, ordered: true } : { list: [`Run the test ${f.test}`], ordered: true });
     if (f.stepsFrom && FROM[f.stepsFrom]) out.push({ text: FROM[f.stepsFrom] });
     out.push({ head: 'Expected result' }, { text: f.expected }, { head: 'Actual result' }, { text: f.actual });
-    out.push({ head: 'Error' }, { text: `${KIND[f.kind]}: ${f.cause}` });
+    out.push({ head: 'Error' }, { text: f.kind === 'NETWORK' && f.requests[0] ? `Network: ${sentence(f.requests[0])}` : `${KIND[f.kind]}: ${f.cause}` });
     if (f.details) out.push({ code: f.details.split('\n').slice(0, 25).join('\n') });
     out.push({ head: 'Network' }, f.requests.length > 0 ? { list: f.requests.slice(0, 8).map(sentence) } : { text: 'No failed requests on record.' });
     if (f.console.length > 0) out.push({ head: 'Browser console' }, { list: f.console.slice(0, 8) });

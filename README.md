@@ -4,7 +4,10 @@ Runner checks a project before its release: it takes the branches you choose, st
 
 - **Several repositories or one.** The application and the tests can live in separate repositories or in folders of one.
 - **Exact commits.** Every run works on fresh copies. Your own working copies are never touched, and Runner never pushes anything.
-- **Failures with a meaning.** A failure is New, Known (you listed it) or Flaky (the test passed before on the same commits).
+- **Failures with a meaning.** A failure is New, Known (you marked it) or Flaky (you marked it, or the test also passed on the same commits).
+- **Reports for QA.** Pass rate, average, median, fastest and slowest test, page loads, failed requests, and what changed since the run before.
+- **Bug reports.** Steps, expected and actual result, the request that failed, browser and screenshot, ready to paste into Jira. You write the title and the description.
+- **Coverage.** Which pages and elements the tests touch, and which none does.
 
 Runner works on macOS and Linux.
 
@@ -33,7 +36,7 @@ scripts/update-app.sh
 
 This takes new changes of the current branch from GitHub, builds `Runner.app` and puts it on the Desktop. Run it again after every change: it replaces the application and opens it. The old version stays until the new one has started once. `--local` builds the files as they are, without GitHub.
 
-The application also looks for new changes itself and offers to update. It has a window of its own, brings its own Java and uses the settings of your terminal, such as `PATH`. Closing the window leaves runs going. Quit ends them and stops their containers.
+The application also looks for new changes itself and offers to update. It has a window of its own, brings its own Java and uses the settings of your terminal, such as `PATH`. Closing the window leaves runs going, and a notification tells when one ends. Quit ends them and stops their containers.
 
 It needs macOS 14 or newer, and Xcode or Apple's command line tools to build. The signature is a local one, so the application is meant for the computer that built it. To give it to others, build with `RUNNER_SIGN_IDENTITY` set to your Apple Developer ID.
 
@@ -81,8 +84,14 @@ environments:
   staging:
     url: https://staging.example.com
     confirm: true                  # ask before every run
-known_failures:
-  - { test: demo.CartTest.adds_an_item, cause: "Timeout" }
+known_failures:                    # these do not fail a run
+  - { test: demo.CartTest.adds_an_item, cause: "Timeout", note: DEMO-12 }
+flaky_tests:                       # neither do these
+  - { test: demo.CartTest.counts_the_total, note: DEMO-14 }
+presets:                           # saved runs
+  - { name: Nightly, tests: tests, environment: local, branches: { app: main }, schedule: "02:00", days: [mon, tue, wed, thu, fri] }
+coverage_links:                    # for tests whose page cannot be read from the code
+  - { test: demo.ApiTest.is_up, page: /status }
 ```
 
 **Folders**
@@ -92,6 +101,12 @@ known_failures:
 - `{filter}` is where Runner puts the names when you repeat only the failures. For a full run it is left out together with its option. Playwright does not need it.
 - `results` is where the JUnit XML files appear. Playwright does not need it either.
 - `artifacts` is a folder or pattern with screenshots. A file belongs to the test whose method name is in its path.
+
+**Marks.** The Tests page lists every test with its last runs. Mark one as flaky or as a known failure there or in a report. With `cause`, a known failure counts only while its error starts with that text. Another error is New.
+
+**Runs that did not finish** are never green. When fewer tests ran than expected, the report says how many.
+
+**Saved runs** start with one click from New run, or by themselves at `schedule`, in the time of this computer. Runner has to be open. A start missed by up to 12 hours is made up for. Environments with `confirm: true` cannot be scheduled.
 
 **What commands get**
 
@@ -110,6 +125,26 @@ known_failures:
 **Commands need your approval.** `runner.yaml` starts commands on your computer. When any of them changes, Runner shows them and asks before the next run.
 
 **Access to git.** Runner uses the keys and sign-in that git already has on this computer. It never asks for a password.
+
+## Page loads, requests and steps
+
+Reports and bug reports show what the browser did, when the tests record it.
+
+- **Playwright:** Runner reads the traces. By default only failed tests have one. Set `trace: on` for the tests folder to measure every test. This makes runs somewhat slower. A report opens a trace in Playwright's viewer. Runner downloads the viewer from npm the first time.
+- **Selenium:** copy [RunnerEvidence.kt](examples/selenium-multi/tests/src/test/kotlin/demo/RunnerEvidence.kt) into your tests. It is one file, and it does nothing outside Runner. Tests in other languages can write the same JSON into the folder `RUNNER_EVIDENCE_DIR`, one file per test.
+- **Nothing recorded:** the steps of a bug report are read from the code of the test, and the report says so.
+
+What is typed into password fields is not recorded, and tokens in addresses are hidden. Look through a bug report before you send it all the same: a screenshot shows whatever was on the page.
+
+## Coverage
+
+Runner reads the code of the application and of the tests. It runs nothing.
+
+- **Pages** are the routes of Angular and React Router. For other applications set `pages` on the application folder, for example `lib/features/*`: every match is a page.
+- **Elements** are the values of `data-testid` on a page. Set `test_id` when you use another attribute.
+- **Tests** reach pages through Page Objects, addresses and elements. `page_objects` on the tests folder says where Page Objects are, if not all over it.
+
+This is reading, not measuring, so it can miss a link that is built while a test runs. Such tests are listed, and you choose their page yourself.
 
 ## Development
 
