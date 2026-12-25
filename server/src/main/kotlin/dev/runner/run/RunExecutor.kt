@@ -1,0 +1,351 @@
+package dev.runner.run
+
+import dev.runner.config.EnvironmentConfig
+import dev.runner.config.FolderConfig
+import dev.runner.config.FolderUse
+import dev.runner.config.ProjectConfig
+import dev.runner.env.EnvironmentException
+import dev.runner.env.EnvironmentManager
+import dev.runner.env.StartedEnvironment
+import dev.runner.git.GitClient
+import dev.runner.git.GitException
+import dev.runner.process.CommandSpec
+import dev.runner.process.ProcessRunner
+import dev.runner.process.SecretMask
+import dev.runner.process.awaitOrStop
+import dev.runner.store.RunStore
+import dev.runner.store.delete
+import dev.runner.tests.JUnitReport
+import dev.runner.tests.ListProgress
+import dev.runner.tests.ReportException
+import dev.runner.tests.TestCommand
+import dev.runner.tests.TestCounts
+import dev.runner.tests.TestResult
+import dev.runner.tests.TestStatus
+import dev.runner.tests.frameworkOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createParentDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.isDirectory
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.name
+import kotlin.io.path.readText
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+
+sealed interface RunEvent {
+    data class StageChanged(val state: StageState) : RunEvent
+    /** [source] is `tests` or `application`; [n] is the number of the line in that log, from 0. */
+    data class Log(val source: String, val n: Int, val line: String) : RunEvent
+    data class Progress(val passed: Int, val failed: Int, val skipped: Int, val total: Int?) : RunEvent
+    data class Finished(val status: RunStatus, val reason: String?) : RunEvent
+}
+
+/** Ends the run with the status ERROR and this reason. */
+private class RunFailed(message: String) : Exception(message)
+
+class RunExecutor(
+    private val home: Path,
+    private val git: GitClient,
+    private val environments: EnvironmentManager,
+    private val processes: ProcessRunner,
+    private val store: RunStore,
+    /** Where values for `secrets` come from, besides the env_file. */
+    private val computer: Map<String, String> = System.getenv(),
+) {
+    /** Paths in [config] such as env_file are relative to [configDir]. Cancelling the coroutine stops the run; what it started is stopped first. */
+    suspend fun execute(run: Run, config: ProjectConfig, configDir: Path, emit: (RunEvent) -> Unit): Run =
+        withContext(Dispatchers.IO) { Execution(run, config, configDir, emit).perform() }
+
+    /** For a run that was interrupted because Runner closed. */
+    suspend fun cleanUp(run: Run, config: ProjectConfig?, configDir: Path) = withContext(Dispatchers.IO) {
+        val work = work(run.id)
+        if (config != null && work.exists()) try {
+            Execution(run, config, configDir) {}.cleanUpEnvironment()
+        } catch (e: Exception) {
+            LOG.warn("The environment of run {} could not be stopped: {}", run.id, e.message)
+        }
+        delete(work)
+    }
+
+    private fun work(id: Long) = home.resolve("work/$id")
+
+    private inner class Execution(private var run: Run, private val config: ProjectConfig, private val configDir: Path, private val emit: (RunEvent) -> Unit) {
+        private val work = work(run.id).createDirectories().toRealPath()
+        private val output = home.resolve("runs/${run.id}").createDirectories().toRealPath()
+        private val log = RunLog(output, emit)
+        private var mask = SecretMask(emptyList())
+        private val folders by lazy { run.refs.associate { it.folder to (config.folders[it.folder] ?: throw RunFailed("Folder ${it.folder} is no longer in runner.yaml.")) } }
+        private val environment: EnvironmentConfig? by lazy { run.environment?.let { config.environments[it] ?: throw RunFailed("Environment $it is no longer in runner.yaml.") } }
+        private val copies by lazy { Copies.plan(work, run.refs.map { it to folders.getValue(it.folder) }) }
+        private var started: StartedEnvironment? = null
+
+        suspend fun perform(): Run {
+            store.update(run.copy(status = RunStatus.RUNNING).also { run = it })
+            val (status, reason) = try {
+                steps()
+            } catch (_: CancellationException) {
+                RunStatus.STOPPED to null
+            } catch (e: Exception) {
+                val expected = e is RunFailed || e is GitException || e is EnvironmentException || e is ReportException
+                if (!expected) LOG.error("Run ${run.id} failed inside Runner", e)
+                RunStatus.ERROR to mask.apply(if (expected) e.message!! else "Runner itself failed: ${e.message ?: e.javaClass.simpleName}")
+            }
+            withContext(NonCancellable) {
+                started?.stop()
+                log.close()
+                if (!delete(work)) LOG.warn("Some files in {} could not be deleted", work)
+                val stages = run.stages.map { if (it.status == StageStatus.WAITING || it.status == StageStatus.RUNNING) it.copy(status = StageStatus.SKIPPED) else it }
+                run = run.copy(status = status, reason = reason, stages = stages, finishedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS))
+                store.update(run)
+                emit(RunEvent.Finished(status, reason))
+            }
+            return run
+        }
+
+        private suspend fun steps(): Pair<RunStatus, String?> {
+            val environment = environment
+            val tests = folders.getValue(run.testsFolder)
+            stage(Stage.BRANCHES) {
+                mask = SecretMask(folders.values.flatMap { settings(it.envFile, it.secrets).hidden } + environment?.let { settings(it.envFile, it.secrets).hidden }.orEmpty())
+                checkOut()
+            }
+
+            val builds = folders.filter { it.value.use == FolderUse.APP && it.value.build != null }
+            if (builds.isEmpty()) skip(Stage.BUILD)
+            else stage(Stage.BUILD) { for ((key, folder) in builds) command("build command of $key", folder.build!!, key, APPLICATION_LOG) }
+
+            if (environment?.start == null) skip(Stage.STARTUP)
+            else stage(Stage.STARTUP) {
+                log.write(APPLICATION_LOG, "$ ${environment.start}")
+                started = environments.start(run.id, environment, environmentDir(), environmentVariables(), mask) { log.write(APPLICATION_LOG, it) }
+            }
+
+            val reportDir = output.resolve("report").createDirectories()
+            val command = frameworkOf(tests.framework!!).command(tests, run.selection, reportDir)
+            val dir = directory(run.testsFolder)
+            // Reports that came with the repository say nothing about this run.
+            val before = findFiles(dir, command.resultsGlob).associateWith { it.getLastModifiedTime() }
+            fun reports() = findFiles(dir, command.resultsGlob).filter { it.getLastModifiedTime() != before[it] }
+
+            var code = 0
+            stage(Stage.TESTS) {
+                tests.install?.let { command("install command of ${run.testsFolder}", it, run.testsFolder, TESTS_LOG) }
+                code = runTests(tests, command, ::reports)
+            }
+            var results = emptyList<LabeledResult>()
+            stage(Stage.REPORT) {
+                val read = keepAttachments(JUnitReport.read(reports()), tests, dir, reportDir).map(::masked)
+                results = FailureClassifier(store).label(run, config.knownFailures, read)
+                store.saveResults(run.id, results)
+            }
+            return outcome(code, results)
+        }
+
+        private fun outcome(code: Int, results: List<LabeledResult>): Pair<RunStatus, String?> {
+            val new = results.count { it.label == FailureLabel.NEW }
+            return when {
+                new > 0 -> RunStatus.FAILED to if (new == 1) "1 new failure." else "$new new failures."
+                results.any { it.result.status == TestStatus.FAILED } -> RunStatus.PASSED to null
+                code != 0 -> RunStatus.ERROR to "The test command ended with code $code, but no test failed."
+                results.none { it.result.status == TestStatus.PASSED } -> RunStatus.FAILED to "No tests were executed."
+                else -> RunStatus.PASSED to null
+            }
+        }
+
+        // Branches and folders
+
+        private suspend fun checkOut() {
+            val repos = run.refs.map { config.repos.getValue(folders.getValue(it.folder).repo) }.distinct()
+            repos.forEach { git.fetch(it.url) }
+            run = run.copy(refs = run.refs.map { it.copy(sha = git.resolve(url(it.folder), it.branch)) })
+            store.update(run)
+            for (ref in run.refs) log.write(APPLICATION_LOG, "${ref.folder}: ${ref.branch} at ${ref.sha!!.take(10)}")
+            for ((copy, refs) in run.refs.groupBy { copies.getValue(it.folder) }) git.checkout(url(refs.first().folder), refs.first().sha!!, copy)
+            for (ref in run.refs) {
+                val dir = directory(ref.folder)
+                if (!dir.isDirectory() || !isBelow(dir, copies.getValue(ref.folder))) {
+                    throw RunFailed("Folder ${folders.getValue(ref.folder).path} does not exist on branch ${ref.branch}.")
+                }
+            }
+            for ((key, folder) in folders) copyEnvFile(folder.envFile, directory(key))
+            environment?.let { if (it.start != null) copyEnvFile(it.envFile, environmentDir()) }
+        }
+
+        private fun url(folder: String) = config.repos.getValue(folders.getValue(folder).repo).url
+        private fun directory(folder: String): Path = copies.getValue(folder).resolve(folders.getValue(folder).path.trim('/')).normalize()
+        private fun environmentDir(): Path = environment?.folder?.let { key ->
+            if (key !in folders) throw RunFailed("The environment uses folder $key, which is not in this run.")
+            directory(key)
+        } ?: work
+
+        // Settings
+
+        private inner class Settings(val values: Map<String, String>, val hidden: List<String>)
+
+        private fun settings(envFile: String?, secrets: List<String>): Settings {
+            val fromFile = envFile?.let(::envPath)?.let { path ->
+                if (!path.isRegularFile()) throw RunFailed("The settings file $path was not found.")
+                EnvFile.parse(path.readText())
+            }.orEmpty()
+            val named = secrets.associateWith {
+                (fromFile[it] ?: computer[it])?.ifEmpty { null } ?: throw RunFailed("The secret $it has no value. Set it in the env_file or where you start Runner.")
+            }
+            return Settings(fromFile + named, EnvFile.secretValues(fromFile) + named.values)
+        }
+
+        private fun envPath(file: String): Path =
+            if (file.startsWith("~/")) Path.of(System.getProperty("user.home"), file.drop(2)) else configDir.resolve(file).normalize()
+
+        /** A fresh copy of a repository never has this file, and many applications read it themselves. */
+        private fun copyEnvFile(file: String?, dir: Path) {
+            val target = dir.resolve(".env")
+            if (file != null && !Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.copy(envPath(file), target)
+        }
+
+        private fun common(): Map<String, String> = buildMap {
+            put("RUNNER_RUN_ID", run.id.toString())
+            for (key in folders.keys) put("RUNNER_DIR_" + key.uppercase().replace(Regex("[^A-Z0-9]"), "_"), directory(key).toString())
+            environment?.url?.let { put("RUNNER_URL", it) }
+        }
+        private fun variables(folder: FolderConfig) = settings(folder.envFile, folder.secrets).values + common()
+        private fun environmentVariables(): Map<String, String> = environment!!.let { env ->
+            env.folder?.let(folders::get)?.let(::variables).orEmpty() + settings(env.envFile, env.secrets).values + common()
+        }
+
+        suspend fun cleanUpEnvironment() {
+            val env = environment ?: return
+            val dir = environmentDir()
+            if (dir.exists()) environments.cleanUp(run.id, env, dir, environmentVariables())
+        }
+
+        // Commands
+
+        private suspend fun command(name: String, command: String, folder: String, source: String) {
+            log.write(source, "$ ${mask.apply(command)}")
+            val code = processes.start(CommandSpec(command, directory(folder), variables(folders.getValue(folder))), mask) { log.write(source, it) }.awaitOrStop()
+            if (code != 0) throw RunFailed("The $name ended with code $code.")
+        }
+
+        private suspend fun runTests(tests: FolderConfig, command: TestCommand, reports: () -> List<Path>): Int = coroutineScope {
+            val list = if (tests.framework == "playwright") ListProgress() else null
+            fun show(counts: TestCounts) = emit(RunEvent.Progress(counts.passed, counts.failed, counts.skipped, counts.total))
+            log.write(TESTS_LOG, "$ ${mask.apply(command.command)}")
+            val process = processes.start(CommandSpec(command.command, directory(run.testsFolder), variables(tests) + command.env), mask) { line ->
+                log.write(TESTS_LOG, line)
+                list?.read(line)?.let(::show)
+            }
+            // Other frameworks write a report file for each class as soon as it is done.
+            val watcher = if (list == null) launch {
+                val watch = ReportWatch(reports)
+                while (true) { delay(1.seconds); watch.changed()?.let(::show) }
+            } else null
+            val code = process.awaitOrStop()
+            watcher?.cancelAndJoin()
+            if (list == null) ReportWatch(reports).changed()?.let(::show)
+            code
+        }
+
+        // Results
+
+        private fun masked(result: TestResult) = result.copy(
+            name = mask.apply(result.name), cause = result.cause?.let(mask::apply)?.take(MAX_CAUSE), details = result.details?.let(mask::apply)?.take(MAX_DETAILS),
+        )
+
+        /** Copies the files of failed tests next to the logs and gives their paths there. */
+        private fun keepAttachments(results: List<TestResult>, tests: FolderConfig, dir: Path, reportDir: Path): List<TestResult> {
+            val failed = results.filter { it.status == TestStatus.FAILED }
+            val artifacts = tests.artifacts?.let { findFiles(dir, it) }.orEmpty().groupBy { file ->
+                val path = plain(dir.relativize(file).toString())
+                failed.filter { plain(it.name.substringAfterLast(" › ").substringAfterLast('.')).let { name -> name.isNotEmpty() && name in path } }
+                    .maxByOrNull { it.name.length } ?: failed.singleOrNull()
+            }
+            return results.mapIndexed { i, result ->
+                if (result.status != TestStatus.FAILED) return@mapIndexed result.copy(attachments = emptyList())
+                val files = (result.attachments.map(Path::of) + artifacts[result].orEmpty())
+                    // The report is written by the tests, so it must not be able to publish other files of this computer.
+                    .filter { it.isRegularFile() && (isBelow(it, work) || isBelow(it, reportDir)) }.distinctBy { it.toRealPath() }
+                result.copy(attachments = files.mapIndexed { k, file ->
+                    val path = "$i/$k/${file.name}"
+                    Files.copy(file, output.resolve("files/$path").createParentDirectories())
+                    path
+                })
+            }
+        }
+        private fun plain(text: String) = text.lowercase().filter { it.isLetterOrDigit() }
+
+        // Stages
+
+        private suspend fun stage(stage: Stage, block: suspend () -> Unit) {
+            val start = TimeSource.Monotonic.markNow()
+            show(StageState(stage, StageStatus.RUNNING))
+            fun seconds() = start.elapsedNow().inWholeMilliseconds / 1000.0
+            try {
+                block()
+            } catch (e: Exception) {
+                if (e !is CancellationException) show(StageState(stage, StageStatus.FAILED, seconds()))
+                throw e
+            }
+            show(StageState(stage, StageStatus.DONE, seconds()))
+        }
+        private fun skip(stage: Stage) = show(StageState(stage, StageStatus.SKIPPED))
+        private fun show(state: StageState) {
+            run = run.copy(stages = run.stages.map { if (it.stage == state.stage) state else it })
+            store.update(run)
+            emit(RunEvent.StageChanged(state))
+        }
+    }
+
+    private companion object {
+        val LOG = LoggerFactory.getLogger(RunExecutor::class.java)!!
+        const val MAX_CAUSE = 1_000
+        const val MAX_DETAILS = 50_000
+    }
+}
+
+/** Counts results in report files while the tests are still running. */
+private class ReportWatch(private val reports: () -> List<Path>) {
+    private val read = mutableMapOf<Path, Pair<Any, List<TestStatus>>>()
+    private var last: TestCounts? = null
+
+    fun changed(): TestCounts? {
+        for (file in reports()) {
+            val time = runCatching { file.getLastModifiedTime() }.getOrNull() ?: continue
+            if (read[file]?.first == time) continue
+            // The file may be half written. The next look will read it.
+            val statuses = runCatching { JUnitReport.read(listOf(file)) }.getOrNull() ?: continue
+            read[file] = time to statuses.map { it.status }
+        }
+        return TestCounts.of(read.values.flatMap { it.second }).takeIf { it != last && read.isNotEmpty() }?.also { last = it }
+    }
+}
+
+/** Decides where each folder's repository is checked out. */
+private object Copies {
+    /**
+     * A repository goes to `work/<id>/<repo>`, so that repositories find each other as neighbours.
+     * Folders on one branch share it. Another branch of the same repository gets `<repo>+<folder>`, and the application keeps the plain name.
+     */
+    fun plan(work: Path, refs: List<Pair<FolderRef, FolderConfig>>): Map<String, Path> =
+        refs.groupBy { it.second.repo }.flatMap { (repo, inRepo) ->
+            val main = (inRepo.firstOrNull { it.second.use == FolderUse.APP } ?: inRepo.first()).first.branch
+            inRepo.groupBy { it.first.branch }.flatMap { (branch, same) ->
+                val copy = work.resolve(if (branch == main) repo else "$repo+${same.first().first.folder}")
+                same.map { it.first.folder to copy }
+            }
+        }.toMap()
+}

@@ -1,0 +1,19 @@
+package dev.runner.tests
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class ListProgressTest {
+    @Test fun `counts playwright lines, and a retry replaces the first try`() {
+        val progress = ListProgress()
+        val counts = listOf(
+            "Running 4 tests using 1 worker",
+            "  ✘  1 [desktop] › cart.spec.ts:3:3 › Cart › adds (1) (623ms)",
+            "  ✓  2 [desktop] › cart.spec.ts:3:3 › Cart › adds (1) (retry #1) (1.2s)",
+            "  -  3 [desktop] › cart.spec.ts:5:8 › Cart › later",
+            "  ok 4 cart.spec.ts:4:3 › Cart › opens (1ms)",
+            "  - not a test",
+        ).mapNotNull(progress::read)
+        assertEquals(listOf(TestCounts(0, 0, 0, 4), TestCounts(0, 1, 0, 4), TestCounts(1, 0, 0, 4), TestCounts(1, 0, 1, 4), TestCounts(2, 0, 1, 4)), counts)
+    }
+}

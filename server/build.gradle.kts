@@ -15,7 +15,7 @@ dependencies {
     implementation(libs.coroutines.core)
     implementation(libs.kaml)
     implementation(libs.sqlite)
-    runtimeOnly(libs.slf4j.simple)
+    implementation(libs.slf4j.simple)
 
     testImplementation(kotlin("test"))
     testImplementation(libs.ktor.server.test.host)
