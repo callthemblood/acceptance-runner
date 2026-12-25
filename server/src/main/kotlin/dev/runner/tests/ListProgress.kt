@@ -14,6 +14,9 @@ class ListProgress {
     private val seconds = mutableMapOf<String, Double>()
     var total: Int? = null
         private set
+    /** Tests that never got their turn, because the run stopped early or an earlier step of their group failed. */
+    var didNotRun = 0
+        private set
 
     /** What the lines say about each test, for when the report was never written. Names are as in the report. */
     @Synchronized fun results(): List<TestResult> {
@@ -29,6 +32,7 @@ class ListProgress {
 
     /** The counts so far, or null when [line] says nothing about them. */
     @Synchronized fun read(line: String): TestCounts? {
+        MISSED.find(line)?.let { didNotRun = it.groupValues[1].toInt(); return null }
         val start = RUNNING.find(line)
         if (start != null) total = start.groupValues[1].toInt()
         else {
@@ -41,6 +45,7 @@ class ListProgress {
 
     private companion object {
         val RUNNING = Regex("""^Running (\d+) tests? using""")
+        val MISSED = Regex("""^\s+(\d+) did not run$""")
         val TEST = Regex("""^\s*(✓|✘|ok|x|-)\s+\d+ (.+?)(?: \(retry #\d+\))?(?: \(([\d.]+)(ms|s|m)\))?$""")
     }
 }

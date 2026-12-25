@@ -51,15 +51,20 @@ object CoverageScanner {
     fun scan(apps: List<App>, tests: Tests, scannedAt: String, commits: Map<String, String>): Coverage {
         val problems = mutableListOf<String>()
         val pages = apps.flatMap { app ->
-            AppPages(app.folder, app.attribute).find(app.source).map { app.key to it }.also { if (it.isEmpty()) problems += "No pages were found in folder ${app.key}. Set \"pages\" for it, for example lib/features/*." }
+            val finder = AppPages(app.folder, app.attribute)
+            finder.find(app.source).map { app.key to it }.also {
+                if (finder.skipped.isNotEmpty()) problems += "Some routes of folder ${app.key} could not be read: ${finder.skipped.distinct().take(5).joinToString()}${if (finder.skipped.distinct().size > 5) " and others" else ""}."
+                if (it.isEmpty()) problems += "No pages were found in folder ${app.key}. Set \"pages\" for it, for example lib/features/*." }
         }
         if (pages.isNotEmpty() && pages.all { it.second.elements.isEmpty() }) problems += "No elements with ${apps.map { it.attribute }.distinct().joinToString()} were found, so only whole pages are counted."
         val cases = TestSources.find(tests.folder)
         if (cases.isEmpty()) problems += "No tests were found in the tests folder."
 
         val known = pages.flatMapIndexed { i, (_, page) -> page.elements.map { Element(i, it) } }
+        val holders = known.groupBy { it.id }
+        val index = Index(holders.keys)
         val objects = objects(tests)
-        val pagesOf = objects.associateWith { pagesOf(it, pages.map { page -> page.second }, known) }
+        val pagesOf = objects.associateWith { pagesOf(it, pages.map { page -> page.second }, holders, index) }
         val byName = objects.associateBy { it.name }
 
         val pageTests = pages.map { linkedMapOf<String, String>() }
@@ -71,11 +76,11 @@ object CoverageScanner {
             val addresses = code.strings.map { it.second }.mapNotNull(::address)
             pages.forEachIndexed { i, (_, page) -> if (addresses.any { matches(page.path, it) }) pageTests[i].putIfAbsent(case.name, "address") }
             val mentioned = code.strings.map { it.second } + touched.values.flatten()
-            for (element in known) if (mentioned.any { isElement(it, element.id) }) {
-                val holders = known.filter { it.id == element.id }
+            for (id in mentioned.flatMapTo(linkedSetOf(), index::idsIn)) {
+                val same = holders.getValue(id)
                 // A menu is on every page. It counts only where the test is already.
-                if (holders.size == 1) pageTests[element.page].putIfAbsent(case.name, "element")
-                if (case.name in pageTests[element.page]) elementTests.getOrPut(element.page to element.id) { linkedSetOf() } += case.name
+                if (same.size == 1) pageTests[same.single().page].putIfAbsent(case.name, "element")
+                for (element in same) if (case.name in pageTests[element.page]) elementTests.getOrPut(element.page to id) { linkedSetOf() } += case.name
             }
         }
         return Coverage(
@@ -121,14 +126,14 @@ object CoverageScanner {
             .groupBy({ it.first }, { it.second }).mapValues { (name, texts) -> Code((texts.take(1) + filled[name].orEmpty()).joinToString("\n")) }
     }
 
-    private fun pagesOf(page: PageObject, pages: List<AppPage>, known: List<Element>): Set<Int> {
+    private fun pagesOf(page: PageObject, pages: List<AppPage>, holders: Map<String, List<Element>>, index: Index): Set<Int> {
         val byAddress = page.code.strings.mapNotNull { address(it.second) }.filter { it != "/" }.flatMap { address -> pages.indices.filter { matches(pages[it].path, address) } }
         val name = key(page.name.replace(Regex("(PageObject|Page|Screen|View|Dialog|Component|Form|Modal|Po)$"), ""))
         val byName = pages.indices.filter { i -> key(pages[i].name) == name || pages[i].path.substringAfterLast('/').let { it.isNotEmpty() && !it.startsWith(":") && key(it) == name } }
         (byAddress + byName).toSet().ifEmpty { null }?.let { return it }
         // Elements that few pages have say more about the page than a menu that all have.
-        val strings = page.code.strings.map { it.second }
-        val scores = known.filter { element -> strings.any { isElement(it, element.id) } }.groupBy { it.page }.mapValues { (_, own) -> own.sumOf { element -> 1.0 / known.count { it.id == element.id } } }
+        val scores = page.code.strings.flatMapTo(linkedSetOf()) { index.idsIn(it.second) }.flatMap { holders.getValue(it) }
+            .groupBy { it.page }.mapValues { (_, own) -> own.sumOf { 1.0 / holders.getValue(it.id).size } }
         val best = scores.values.maxOrNull() ?: return emptySet()
         return scores.filterValues { it >= best * 0.9 && it >= 0.5 }.keys
     }
@@ -172,10 +177,22 @@ object CoverageScanner {
         return a.size == b.size && a.indices.all { a[it] == b[it] || (a[it].startsWith(":") && b[it].isNotEmpty()) }
     }
 
-    /** Whether [text], a string in the tests, addresses the element: the id itself or a selector with it. */
-    private fun isElement(text: String, id: String): Boolean {
-        if (!id.endsWith("*")) return text == id || Regex("""[=\s"'\[(]${Regex.escape(id)}["'\])]""").containsMatchIn(text)
-        val start = id.dropLast(1)
-        return text.startsWith(start) || Regex("""=\s*["']?${Regex.escape(start)}""").containsMatchIn(text)
+    /** Finds elements in the strings of the tests: the id itself or a selector with it, such as `[data-testid="save"]`. */
+    private class Index(ids: Set<String>) {
+        private val plain = ids.filterTo(hashSetOf()) { !it.endsWith("*") }
+        private val starts = ids.filter { it.endsWith("*") }.map { it.dropLast(1) }
+        private val found = hashMapOf<String, Set<String>>()
+
+        fun idsIn(text: String): Set<String> = found.getOrPut(text) {
+            buildSet {
+                if (text in plain) add(text)
+                val parts = text.indices.filter { text[it] in "= \t\n\"'[(" }.mapNotNull { at ->
+                    val end = text.indexOfAny(charArrayOf('"', '\'', ']', ')'), at + 1)
+                    if (end < 0) null else text.substring(at + 1, end)
+                }
+                parts.filterTo(this) { it in plain }
+                for (start in starts) if (text.startsWith(start) || Regex("""=\s*["']?${Regex.escape(start)}""").containsMatchIn(text)) add("$start*")
+            }
+        }
     }
 }

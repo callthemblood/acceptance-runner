@@ -26,11 +26,15 @@ object EvidenceFiles {
             } catch (_: IllegalArgumentException) {
                 null
             }
-        }.toMap()
+        }.groupBy({ it.first }, { it.second }).mapValues { (_, all) ->
+            // Rows of one parameterized test share its name. Nobody can tell whose steps these are.
+            all.singleOrNull() ?: all.last().copy(steps = emptyList(), failedRequests = all.flatMap { it.failedRequests }.distinct().take(20))
+        }
     }
 
     private fun clean(evidence: Evidence) = evidence.copy(
         url = evidence.url?.let(::withoutSecrets), pages = evidence.pages.map { it.copy(url = withoutSecrets(it.url)) },
-        failedRequests = evidence.failedRequests.map { it.copy(url = withoutSecrets(it.url)) }.take(20), console = evidence.console.distinct().take(20), source = "test",
+        failedRequests = evidence.failedRequests.map { it.copy(url = withoutSecrets(it.url)) }.take(20), console = evidence.console.map(::withoutSecrets).distinct().take(20),
+        steps = evidence.steps.map { it.copy(text = withoutSecrets(it.text)) }, source = "test",
     )
 }

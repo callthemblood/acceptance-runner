@@ -44,6 +44,8 @@ class Code(val text: String) {
         strings = found
     }
 
+    private val byStart by lazy { strings.toMap() }
+
     /** Kotlin writes names with spaces in the same marks that TypeScript uses for strings. */
     private fun isKotlinName(at: Int) = Regex("""(fun|class|\.)\s*$""").containsMatchIn(text.substring(maxOf(0, at - 8), at))
 
@@ -61,7 +63,7 @@ class Code(val text: String) {
     /** The string that starts at or right after [from], if the code there is a string. */
     fun stringAt(from: Int): String? {
         val start = (from until bare.length).firstOrNull { !bare[it].isWhitespace() } ?: return null
-        return strings.firstOrNull { it.first == start + 1 }?.second
+        return byStart[start + 1]
     }
 
     /** The parts between commas inside the brackets at [open], as ranges of the text. */

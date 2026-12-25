@@ -28,10 +28,11 @@ class Scheduler(private val projects: ProjectStore, private val queue: RunQueue,
         val now = clock()
         for (project in projects.list()) {
             val config = try { ConfigFile(Path.of(project.configPath)).read().parsed as? ParseResult.Ok } catch (_: IOException) { null } ?: continue
+            // A saved run that was deleted or changed starts afresh, and nothing counts as missed.
+            projects.keepPresetStarts(project.id, config.config.presets.filter { it.schedule != null }.map(::key))
             for (preset in config.config.presets) {
                 if (preset.schedule == null) continue
-                // With the time in the key, a changed time starts afresh and does not count as missed.
-                val key = "${preset.name} ${preset.schedule}"
+                val key = key(preset)
                 val last = projects.presetStart(project.id, key)
                 val due = lastDue(preset, now)
                 if (last == null) { projects.presetStarted(project.id, key, now); continue }
@@ -41,6 +42,8 @@ class Scheduler(private val projects: ProjectStore, private val queue: RunQueue,
             }
         }
     }
+
+    private fun key(preset: Preset) = "${preset.name} ${preset.schedule} ${preset.days.sorted().joinToString(",")}"
 
     private fun start(project: Long, preset: Preset) {
         try {

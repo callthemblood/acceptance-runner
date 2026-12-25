@@ -104,7 +104,7 @@ coverage_links:                    # for tests whose page cannot be read from th
 
 **Marks.** The Tests page lists every test with its last runs. Mark one as flaky or as a known failure there or in a report. With `cause`, a known failure counts only while its error starts with that text. Another error is New.
 
-**Runs that did not finish** are never green. When fewer tests ran than expected, the report says how many.
+**Runs that did not finish** are never green. When fewer tests ran than expected, the report says how many. Runner compares with the last run of the same test code, or with what Playwright says. After a change of the test code a drop is only mentioned, because tests may have been removed.
 
 **Saved runs** start with one click from New run, or by themselves at `schedule`, in the time of this computer. Runner has to be open. A start missed by up to 12 hours is made up for. Environments with `confirm: true` cannot be scheduled.
 
@@ -134,7 +134,7 @@ Reports and bug reports show what the browser did, when the tests record it.
 - **Selenium:** copy [RunnerEvidence.kt](examples/selenium-multi/tests/src/test/kotlin/demo/RunnerEvidence.kt) into your tests. It is one file, and it does nothing outside Runner. Tests in other languages can write the same JSON into the folder `RUNNER_EVIDENCE_DIR`, one file per test.
 - **Nothing recorded:** the steps of a bug report are read from the code of the test, and the report says so.
 
-What is typed into password fields is not recorded, and tokens in addresses are hidden. Look through a bug report before you send it all the same: a screenshot shows whatever was on the page.
+Values typed into fields that are named like a password, token or card are hidden, and so are tokens and sign-ins in addresses. Runner goes by the name of the field, so an unusual name can slip through. Look through a bug report before you send it all the same: a screenshot shows whatever was on the page.
 
 ## Coverage
 
@@ -144,7 +144,7 @@ Runner reads the code of the application and of the tests. It runs nothing.
 - **Elements** are the values of `data-testid` on a page. Set `test_id` when you use another attribute.
 - **Tests** reach pages through Page Objects, addresses and elements. `page_objects` on the tests folder says where Page Objects are, if not all over it.
 
-This is reading, not measuring, so it can miss a link that is built while a test runs. Such tests are listed, and you choose their page yourself.
+This is reading, not measuring, so it can miss a link that is built while a test runs. Such tests are listed, and you choose their page yourself. Routes whose path is computed are listed too.
 
 ## Development
 

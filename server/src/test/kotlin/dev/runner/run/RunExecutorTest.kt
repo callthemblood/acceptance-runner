@@ -396,7 +396,26 @@ environments:
         assertEquals(RunStatus.PASSED, execute(config()).status)
         e2e.tests(case("A.x") + failed("A.y") + case("A.z")); execute(config())
         e2e.tests(failed("A.y"), "exit 1")
-        assertEquals("1 new failure. Only 1 of 3 tests ran.", execute(config()).reason)
+        val changed = execute(config())
+        assertEquals("1 new failure. 1 tests ran, and 3 in run ${changed.id - 1} with other test code.", changed.reason)
+        // Removed tests are not an error for good.
+        assertEquals(RunStatus.PASSED to null, execute(config(rest = "known_failures: [{ test: A.y }]")).let { it.status to it.reason })
+    }
+
+    @Test fun `chosen tests that did not run are missed`() {
+        e2e.tests(case("A.x") + case("A.row(int)[1]") + case("A.row(int)[2]"))
+        val names = Selection.Names(listOf("A.x", "A.row(int)[1]", "A.gone", "B.gone"))
+        val run = execute(config(run = "sh run.sh {filter}"), create(selection = names))
+        assertEquals(RunStatus.ERROR to "Only 3 of 5 tests ran.", run.status to run.reason)
+    }
+
+    @Test fun `tests that playwright gave no turn did not run`() {
+        fun spec(name: String, inside: String = "") = "<testcase classname='a.spec.ts' name='$name' time='1'>$inside</testcase>"
+        val report = "<testsuite>" + spec("known", "<failure message='Boom'>Boom</failure>") + spec("off", "<properties><property name='skip' value=''/></properties><skipped/>") + spec("later", "<skipped/>") + spec("last", "<skipped/>") + "</testsuite>"
+        e2e.commit("report.txt" to report, "run.sh" to "echo 'Running 4 tests using 1 worker'; cat report.txt > \"\$PLAYWRIGHT_JUNIT_OUTPUT_FILE\"; echo '  2 did not run'; exit 1")
+        val run = execute(parse("project: Demo\nrepos:\n  tests: { url: \"${e2e.url}\", branch: main }\nfolders:\n  e2e: { repo: tests, use: tests, framework: playwright, run: sh run.sh }\nflaky_tests: [{ test: 'a.spec.ts › known' }]"), create(mapOf("e2e" to "main")))
+        assertEquals(RunStatus.ERROR to "Only 2 of 4 tests ran.", run.status to run.reason)
+        assertEquals(listOf("a.spec.ts › known", "a.spec.ts › off"), store.results(run.id).map { it.result.name })
     }
 
     @Test fun `playwright says how many tests there are`() {
@@ -407,17 +426,17 @@ environments:
     }
 
     @Test fun `evidence is stored without secrets, and steps can come from the code`() {
-        e2e.commit("src/ATest.kt" to "package demo\nclass ATest {\n  @Test fun pays() {\n    cart.open(1)\n  }\n}")
+        e2e.commit("src/ATest.kt" to "package demo\nclass ATest {\n  @Test fun pays() {\n    loginPage.login(\"admin\", \"hunter22\")\n    cart.open(1)\n  }\n}")
         e2e.tests("<testcase classname='demo.ATest' name='pays'><failure message='Boom'/></testcase>" + failed("A.y"),
-            "echo '{\"test\":\"A.y\",\"evidence\":{\"browser\":\"Chrome 1\",\"steps\":[{\"text\":\"Enter tok-12345\"}],\"failedRequests\":[{\"method\":\"GET\",\"url\":\"http://x/a?key=1\",\"status\":503}]}}' > \"\$RUNNER_EVIDENCE_DIR/a.json\"")
+            "echo '{\"test\":\"A.y\",\"evidence\":{\"browser\":\"Chrome 1\",\"steps\":[{\"text\":\"Enter tok-12345\"},{\"text\":\"Open https://a:pw@x.test/?token=abc\"}],\"failedRequests\":[{\"method\":\"GET\",\"url\":\"http://x/a?key=1\",\"status\":503}]}}' > \"\$RUNNER_EVIDENCE_DIR/a.json\"")
         val run = execute(config(e2e = ", secrets: [API_TOKEN]"))
         val evidence = store.evidence(run.id)
-        assertEquals("Enter ***", evidence.getValue("A.y").steps.single().text)
+        assertEquals(listOf("Enter ***", "Open https://x.test/?token=***"), evidence.getValue("A.y").steps.map { it.text })
         assertEquals("http://x/a?key=***", evidence.getValue("A.y").failedRequests.single().url)
         assertEquals(dev.runner.evidence.FailureKind.NETWORK, store.results(run.id).single { it.result.name == "A.y" }.kind)
         assertFalse(home.resolve("runs/${run.id}/report/evidence").exists())
         val fromCode = evidence.entries.single { it.key.endsWith("pays") }.value
-        assertEquals("code" to listOf("Cart: open"), fromCode.source to fromCode.steps.map { it.text })
+        assertEquals("code" to listOf("Login page: login", "Cart: open"), fromCode.source to fromCode.steps.map { it.text })
     }
 
     @Test fun `a repeat uses the commits of the first run`() {

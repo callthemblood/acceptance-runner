@@ -33,6 +33,11 @@ class ProjectStore(private val db: Database) {
         db.update("INSERT INTO preset_starts (project_id, preset, started_at) VALUES (?, ?, ?)", id, preset, at.toEpochMilli())
     }
 
+    /** Forgets the starts of all others. */
+    fun keepPresetStarts(id: Long, presets: List<String>) = db.transaction {
+        for (old in db.query("SELECT preset FROM preset_starts WHERE project_id = ?", id) { it.getString(1) } - presets.toSet()) db.update("DELETE FROM preset_starts WHERE project_id = ? AND preset = ?", id, old)
+    }
+
     /** The last coverage scan, as JSON. */
     fun coverage(id: Long): String? = db.query("SELECT data FROM coverage WHERE project_id = ?", id) { it.getString(1) }.singleOrNull()
     fun saveCoverage(id: Long, data: String) = db.transaction {

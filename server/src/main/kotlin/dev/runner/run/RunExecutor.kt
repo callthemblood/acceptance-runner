@@ -115,7 +115,8 @@ class RunExecutor(
             } catch (_: CancellationException) {
                 withContext(NonCancellable) { saveUnfinished() }
                 Verdict(RunStatus.STOPPED, null)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Also when memory ran out: whatever was started must be stopped below.
                 val expected = e is RunFailed || e is GitException || e is EnvironmentException || e is ReportException
                 if (!expected) LOG.error("Run ${run.id} failed inside Runner", e)
                 Verdict(RunStatus.ERROR, mask.apply(compose.refusal() ?: if (expected) e.message!! else "Runner itself failed: ${e.message ?: e.javaClass.simpleName}"))
@@ -172,28 +173,40 @@ class RunExecutor(
                 if (reports().any { JUnitReport.isOlderThan(it, testsStart) }) {
                     throw RunFailed("The build tool gave earlier results from its cache instead of running the tests. For Gradle, add --rerun after the test task.")
                 }
-                results = save(JUnitReport.read(reports()).ifEmpty { list?.results().orEmpty() }, begun!!)
-                run = run.copy(expectedTests = expectedTests(code, results.size))
+                val read = JUnitReport.read(reports()).ifEmpty { list?.results().orEmpty() }
+                results = save(finished(read), begun!!)
+                run = run.copy(expectedTests = expectedTests(read.size, results))
             }
-            return Verdict.of(code, results, run.expectedTests)
+            return Verdict.of(code, results, run.expectedTests, store.fewerThanBefore(run, code, results.size))
         }
 
-        /** The number of tests there should have been, if [ran] is less than that. */
-        private fun expectedTests(code: Int, ran: Int): Int? {
-            list?.total?.let { return it.takeIf { ran < it } }
-            if (run.selection !is Selection.All) return null
-            val last = store.lastComplete(run) ?: return null
-            fun commit(run: Run) = run.refs.firstOrNull { it.folder == run.testsFolder }?.sha
-            // Someone may have removed tests. A clean end with other test code is taken at its word.
-            if (code == 0 && commit(last) != commit(run)) return null
-            return store.results(last.id).size.takeIf { ran < it }
+        /** Without the tests that Playwright only calls skipped because they never got their turn. */
+        private fun finished(read: List<TestResult>): List<TestResult> {
+            val missed = list?.didNotRun ?: 0
+            if (missed == 0) return read
+            val skipped = read.filter { it.status == TestStatus.SKIPPED }.sortedByDescending { it.unexplained }.take(missed).toSet()
+            return read.filter { it !in skipped }
+        }
+
+        /** The number of tests there should have been, if fewer have a result. */
+        private fun expectedTests(reported: Int, results: List<LabeledResult>): Int? {
+            val selection = run.selection
+            val all = if (selection is Selection.Names) {
+                val playwright = begun!!.tests.framework == "playwright"
+                fun plain(name: String) = if (playwright) name.replace(Regex("""^\[[^]]*] › """), "").replace(Regex(" #\\d+$"), "") else name.replace(Regex("""(\.\[|\s*\(|\[| #\d+$).*$"""), "")
+                val ran = results.mapTo(mutableSetOf()) { plain(it.result.name) }
+                results.size + selection.names.map(::plain).distinct().count { it !in ran }
+            } else if (list?.total != null) 0 else store.lastComplete(run, sameTests = true)?.let { store.results(it.id).size } ?: 0
+            return maxOf(all, reported, list?.total ?: 0).takeIf { it > results.size }
         }
 
         /** Keeps the results of the tests that had finished before Stop. */
         private fun saveUnfinished() {
             val begun = begun ?: return
             try {
-                val finished = begun.reports().flatMap { file -> runCatching { JUnitReport.read(listOf(file)) }.getOrDefault(emptyList()) }.ifEmpty { list?.results().orEmpty() }
+                val read = begun.reports().flatMap { file -> runCatching { JUnitReport.read(listOf(file)) }.getOrDefault(emptyList()) }
+                    .ifEmpty { list?.results().orEmpty() }
+                val finished = finished(read)
                 if (finished.isEmpty()) return
                 save(finished, begun)
                 val all = list?.total ?: store.lastComplete(run)?.takeIf { run.selection is Selection.All }?.let { store.results(it.id).size }
@@ -204,7 +217,8 @@ class RunExecutor(
         }
 
         private fun save(read: List<TestResult>, begun: Begun): List<LabeledResult> {
-            val evidence = evidence(read, begun)
+            // Evidence is an extra. Results never depend on it.
+            val evidence = try { evidence(read, begun) } catch (e: Exception) { LOG.warn("The evidence of run ${run.id} could not be read", e); emptyMap() } catch (e: OutOfMemoryError) { LOG.warn("The evidence of run ${run.id} is too large", e); emptyMap() }
             store.saveEvidence(run.id, evidence.mapKeys { mask.apply(it.key) })
             // The files are as the tests wrote them, and may hold secrets.
             delete(begun.reportDir.resolve(EVIDENCE))
@@ -216,13 +230,14 @@ class RunExecutor(
 
         private fun evidence(results: List<TestResult>, begun: Begun): Map<String, Evidence> {
             val written = EvidenceFiles.read(begun.reportDir.resolve(EVIDENCE))
+            val cases by lazy { TestSources.find(begun.dir) }
             return results.mapNotNull { result ->
                 // With retries the last trace is the one that decided.
                 val trace = result.attachments.lastOrNull { it.endsWith("trace.zip") }?.let(Path::of)?.takeIf { it.isRegularFile() && isBelow(it, work) }
                 val found = trace?.let(TraceReader::read) ?: written[result.name] ?: written[result.name.replace(Regex("""(\(.*\))?(\[\d+])?$"""), "")]
                 val failed = result.status == TestStatus.FAILED
                 val full = if (failed && found?.steps.isNullOrEmpty()) {
-                    TestSources.steps(begun.dir, result.name).takeIf { it.isNotEmpty() }?.let { (found ?: Evidence()).copy(steps = it, source = "code") } ?: found
+                    TestSources.steps(cases, result.name).takeIf { it.isNotEmpty() }?.let { (found ?: Evidence()).copy(steps = it, source = "code") } ?: found
                 } else found
                 full?.let { result.name to masked(if (failed) it else it.copy(steps = emptyList(), console = emptyList())) }
             }.toMap()

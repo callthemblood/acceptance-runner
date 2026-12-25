@@ -17,7 +17,7 @@ export default defineConfig({
   timeout: 10 * 60_000,
   expect: { timeout: 15_000 },
   workers: 1,
-  use: { baseURL: `http://127.0.0.1:${PORT}`, channel: 'chrome', screenshot: 'only-on-failure', trace: 'retain-on-failure' },
+  use: { baseURL: `http://127.0.0.1:${PORT}`, channel: 'chrome', screenshot: 'only-on-failure', trace: 'retain-on-failure', actionTimeout: 30_000 },
   webServer: {
     command: `${join(root, 'server/build/install/server/bin/server')} --no-open`,
     url: `http://127.0.0.1:${PORT}`,

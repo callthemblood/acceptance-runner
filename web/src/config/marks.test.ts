@@ -22,3 +22,13 @@ test('links and saved runs', () => {
   const saved = append(append(base, 'presets', { name: 'One', tests: 't' }), 'presets', { name: 'Two', tests: 't' });
   expect(parse(removePreset(saved, 'One')).presets).toEqual([{ name: 'Two', tests: 't' }]);
 });
+
+test('comments and the manner of the file stay', () => {
+  const only = 'project: P\nflaky_tests:\n  # none so far, keep it so\npresets: []  # later\n';
+  const marked = append(setMark(only, 'a', 'flaky'), 'presets', { name: 'One', tests: 't' });
+  expect(marked).toContain('# none so far, keep it so');
+  expect(marked).toContain('# later');
+  expect(parse(marked)).toEqual({ project: 'P', flaky_tests: [{ test: 'a' }], presets: [{ name: 'One', tests: 't' }] });
+  const windows = 'project: P\r\nrepos:\r\n  a: { url: u, branch: b }\r\nknown_failures:\r\n- test: x\r\n';
+  expect(setMark(windows, 'y', 'known')).toBe('project: P\r\nrepos:\r\n  a: { url: u, branch: b }\r\nknown_failures:\r\n- test: x\r\n- test: y\r\n');
+});

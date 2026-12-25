@@ -240,6 +240,9 @@ class RunQueueTest {
         assertEquals(listOf("sha-e2e", "sha-web"), failed.refs.map { it.sha })
         assertEquals("Repeat of run ${run.id}", failed.origin)
         assertEquals(Selection.All, queue.repeat(run.id, null, confirmed = false).selection)
+        file.writeText(yaml.replace("  web: { repo", "  shop: { repo").replace("folder: web", "folder: shop"))
+        approve()
+        assertContains(assertFailsWith<InvalidRequest> { queue.repeat(run.id, null, confirmed = false) }.message!!, "Folder shop")
     }
 
     @Test fun `saved runs start at their time, once, and not when it is long past`() {
@@ -258,6 +261,12 @@ class RunQueueTest {
         assertEquals(2, at("2026-12-10T03:00:00Z"))
         file.writeText(file.readText().replace("npm test", "curl x"))
         assertEquals(3, at("2026-12-14T02:00:00Z"))
-        assertEquals(RunStatus.ERROR, store.list(dev.runner.store.RunFilter()).first().status)
+        val refused = store.list(dev.runner.store.RunFilter()).first()
+        assertEquals(RunStatus.ERROR, refused.status)
+        assertEquals(mapOf("web" to "release", "e2e" to "main"), refused.refs.associate { it.folder to it.branch })
+        // Deleted and saved again: a new start, not one that was missed.
+        val saved = file.readText()
+        file.writeText(yaml); assertEquals(3, at("2026-12-15T01:00:00Z"))
+        file.writeText(saved); assertEquals(3, at("2026-12-15T10:00:00Z"))
     }
 }

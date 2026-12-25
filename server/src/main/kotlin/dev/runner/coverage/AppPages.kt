@@ -5,12 +5,45 @@ import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
+import kotlin.io.path.readText
 
 /** A page of the application. An element that is built from parts, such as `row-` and a number, ends with `*`. */
 data class AppPage(val path: String, val name: String, val elements: Set<String>)
 
 /** Finds the pages of an application folder and the elements that tests can address on them. */
 class AppPages(private val folder: Path, private val attribute: String = "data-testid") {
+    /** Paths of routes that could not be worked out from the code. */
+    val skipped = mutableListOf<String>()
+
+    /** `paths` of the TypeScript configuration: the start of an import to a folder. */
+    private val aliases: List<Pair<String, String>> by lazy {
+        listOf("tsconfig.json", "tsconfig.base.json", "tsconfig.app.json", "jsconfig.json").map(folder::resolve).filter { it.exists() }.flatMap { file ->
+            val code = Code(file.readText())
+            val base = Regex(""""baseUrl"\s*:\s*"([^"]*)"""").find(code.text)?.groupValues?.get(1)?.removePrefix("./")?.trim('/')?.takeIf { it != "." }.orEmpty()
+            fun below(path: String) = listOf(base, path.removePrefix("./").trim('/')).filter { it.isNotEmpty() }.joinToString("/")
+            Regex(""""paths"\s*:\s*\{([^}]*)}""").find(code.text)?.groupValues?.get(1).orEmpty().let { Regex(""""([^"]+)"\s*:\s*\[\s*"([^"]+)"""").findAll(it) }
+                .map { it.groupValues[1].removeSuffix("*") to below(it.groupValues[2].removeSuffix("*")) }.toList() + if (base.isEmpty()) emptyList() else listOf("" to base)
+        }.sortedByDescending { it.first.length } + listOf("@/" to "src", "~/" to "src", "src/" to "src")
+    }
+    private fun resolve(from: String, path: String): String? =
+        if (path.startsWith(".")) resolveImport(from, path) else aliases.firstOrNull { path.startsWith(it.first) }?.let { (start, target) -> listOf(target, path.removePrefix(start).trim('/')).filter { it.isNotEmpty() }.joinToString("/") }
+
+    /** The text of a value: a string, or a constant such as `ROUTES.CART`. */
+    private fun string(code: Code, range: IntRange, all: Collection<Code>): String? {
+        code.stringAt(range.first)?.let { return it }
+        val name = code.text.substring(range).trim().removePrefix("{").removeSuffix("}").trim()
+        val parts = name.split('.').takeIf { parts -> parts.all { Regex("[A-Za-z_]\\w*").matches(it) } } ?: return null
+        for (other in listOf(code) + all) {
+            val start = Regex("""\b(?:const|let|enum|readonly)\s+${parts.first()}\b[^={]*=?\s*""").find(other.bare) ?: continue
+            if (parts.size == 1) return other.stringAt(start.range.last + 1) ?: continue
+            val open = other.bare.indexOf('{', start.range.first).takeIf { it >= 0 } ?: continue
+            var inside = open..other.close(open)
+            for (part in parts.drop(1).dropLast(1)) inside = Regex("\\b$part\\s*:\\s*\\{").find(other.bare.substring(inside))?.let { inside.first + it.range.last..other.close(inside.first + it.range.last) } ?: return null
+            Regex("\\b${parts.last()}\\s*[:=]\\s*").find(other.bare.substring(inside.first, minOf(inside.last + 1, other.bare.length)))?.let { return other.stringAt(inside.first + it.range.last + 1) }
+        }
+        return null
+    }
+
     /** [source]: `angular-routes`, `react-routes`, a pattern such as `lib/features` with a star, or null to look for the first that fits. */
     fun find(source: String?): List<AppPage> = when (source) {
         "angular-routes" -> angular()
@@ -82,7 +115,8 @@ class AppPages(private val folder: Path, private val attribute: String = "data-t
             for (part in code.parts(open)) {
                 val start = code.firstNonBlank(part)?.takeIf { code.bare[it] == '{' } ?: continue
                 val fields = code.fields(start)
-                val own = fields["path"]?.let { code.stringAt(it.first) } ?: continue
+                val place = fields["path"] ?: continue
+                val own = string(code, place, sources.values) ?: run { skipped += code.text.substring(place).trim(); null } ?: continue
                 if (own == "**" || "redirectTo" in fields) continue
                 val path = join(above, own)
                 val children = fields["children"]?.let { code.firstNonBlank(it) }?.takeIf { code.bare[it] == '[' }
@@ -112,14 +146,17 @@ class AppPages(private val folder: Path, private val attribute: String = "data-t
     private fun routes(code: Code, name: String?): List<Int> {
         val constant = if (name == null) """\w+""" else Regex.escape(name)
         return (Regex("""\b$constant\s*:\s*(?:Routes|Route\s*\[\s*]|RouteObject\s*\[\s*])\s*=\s*(\[)""").findAll(code.bare) +
+            Regex("""\bconst\s+$constant\s*=\s*(\[)[^;]*?]\s*(?:as|satisfies)\s+(?:Routes|RouteObject)\b""").findAll(code.bare) +
             if (name == null) Regex("""\b(?:provideRouter|forRoot|forChild|createBrowserRouter|createHashRouter|createMemoryRouter|useRoutes)\s*\(\s*(\[)""").findAll(code.bare) else emptySequence())
-            .map { it.groups[1]!!.range.first }.toList()
+            .map { it.groups[1]!!.range.first }.toList().ifEmpty {
+                Regex("""\bexport\s+default\s*(\[)[^;]*?]\s*(?:as|satisfies)\s+(?:Routes|Route\b|RouteObject)""").findAll(code.bare).map { it.groups[1]!!.range.first }.toList()
+            }
     }
 
     /** `import('./x').then(m => m.Y)` in [range]: the file without its extension and the name. */
     private fun imported(code: Code, range: IntRange, from: String): Pair<String, String?>? {
         val call = Regex("""import\s*\(""").find(code.bare.substring(range)) ?: return null
-        val target = code.stringAt(range.first + call.range.last + 1)?.let { resolveImport(from, it) } ?: return null
+        val target = code.stringAt(range.first + call.range.last + 1)?.let { resolve(from, it) } ?: return null
         return target.removeSuffix(".js").removeSuffix(".ts") to Regex("""=>\s*\(?\s*\{?\s*\w+\.(\w+)""").find(code.bare.substring(range))?.groupValues?.get(1)
     }
 
@@ -142,7 +179,7 @@ class AppPages(private val folder: Path, private val attribute: String = "data-t
             for (line in Regex("""import\s+([^;'"]*?)\s+from\s*['"]""").findAll(code.bare)) {
                 val names = line.groupValues[1]
                 val own = Regex("""(\w+)\s+as\s+$name\b""").find(names)?.groupValues?.get(1) ?: name.takeIf { Regex("""\b$name\b""").containsMatchIn(names) } ?: continue
-                val target = code.stringAt(line.range.last)?.let { resolveImport(from, it) }?.let(::file) ?: return null
+                val target = code.stringAt(line.range.last)?.let { resolve(from, it) }?.let(::file) ?: return null
                 return target to if (Regex("""^$name\b""").containsMatchIn(names.trim())) "default" else own
             }
             return null
@@ -160,6 +197,13 @@ class AppPages(private val folder: Path, private val attribute: String = "data-t
             val text = body(at.first, at.second)
             return elements(text) + Regex("""<([A-Z]\w*)""").findAll(text).map { it.groupValues[1] }.distinct().mapNotNull { locate(at.first, it) }.flatMap { all(it, seen) }
         }
+        /** The page in `<RequireAuth><CartPage/></RequireAuth>`: the innermost component, not counting those in properties. */
+        fun shown(code: Code, range: IntRange): String? {
+            val text = StringBuilder(code.bare.substring(range))
+            var i = 0
+            while (i < text.length) { if (text[i] == '{') { val end = code.close(range.first + i) - range.first; for (k in i until minOf(end + 1, text.length)) text[k] = ' '; i = end }; i++ }
+            return Regex("""<([A-Z]\w*)""").findAll(text).lastOrNull()?.groupValues?.get(1) ?: Regex("""^\s*([A-Z]\w*)\s*$""").find(text)?.groupValues?.get(1)
+        }
         val pages = mutableListOf<AppPage>()
         fun add(path: String, file: String, component: String?) {
             if (component == null || component == "Navigate" || "*" in path) return
@@ -171,10 +215,11 @@ class AppPages(private val folder: Path, private val attribute: String = "data-t
             for (part in code.parts(open)) {
                 val start = code.firstNonBlank(part)?.takeIf { code.bare[it] == '{' } ?: continue
                 val fields = code.fields(start)
-                val path = join(above, fields["path"]?.let { code.stringAt(it.first) }.orEmpty())
+                val own = fields["path"]?.let { place -> string(code, place, sources.values) ?: run { skipped += code.text.substring(place).trim(); null } ?: continue }
+                val path = join(above, own.orEmpty())
                 val children = fields["children"]?.let { code.firstNonBlank(it) }?.takeIf { code.bare[it] == '[' }
                 if (children != null) walk(file, children, path)
-                else add(path, file, fields["element"]?.let { Regex("""<([A-Z]\w*)""").find(code.text.substring(it))?.groupValues?.get(1) } ?: fields["Component"]?.let { code.text.substring(it).trim() })
+                else add(path, file, fields["element"]?.let { shown(code, it) } ?: fields["Component"]?.let { code.text.substring(it).trim() })
             }
         }
         for ((file, code) in sources) {
@@ -184,9 +229,13 @@ class AppPages(private val folder: Path, private val attribute: String = "data-t
                 if (tag.value == "</Route>") { above.removeLastOrNull(); continue }
                 val end = tagEnd(code.bare, tag.range.last)
                 val text = code.text.substring(tag.range.first, end)
-                val path = join(above.lastOrNull().orEmpty(), Regex("""\bpath\s*=\s*\{?\s*["']([^"']*)["']""").find(text)?.groupValues?.get(1).orEmpty())
                 val closed = text.trimEnd().endsWith("/")
-                if (closed) add(path, file, Regex("""\b(?:element|component|Component)\s*=\s*\{\s*<?\s*([A-Z]\w*)""").find(text)?.groupValues?.get(1)) else above += path
+                val given = Regex("""\bpath\s*=\s*(\{)?""").find(code.bare.substring(tag.range.first, end))?.let { match ->
+                    val at = tag.range.first + match.range.last + 1
+                    (if (match.groups[1] == null) code.stringAt(at) else string(code, at..maxOf(at, code.close(at - 1) - 1), sources.values)) ?: run { skipped += code.text.substring(at, minOf(at + 40, end)).substringBefore('}').trim(); if (!closed) above += above.lastOrNull().orEmpty(); null } ?: continue
+                }
+                val path = join(above.lastOrNull().orEmpty(), given.orEmpty())
+                if (closed) add(path, file, Regex("""\b(?:element|component|Component)\s*=\s*(\{)""").find(code.bare.substring(tag.range.first, end))?.let { val open = tag.range.first + it.range.last; shown(code, open + 1..code.close(open) - 1) }) else above += path
             }
         }
         if (pages.isEmpty()) for ((file, code) in sources) {

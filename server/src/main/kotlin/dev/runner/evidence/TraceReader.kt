@@ -8,26 +8,61 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import java.io.IOException
 import java.nio.file.Path
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 /** Reads what a test did from Playwright's trace. The format is Playwright's own, so anything unknown is skipped. */
 object TraceReader {
+    /** A small archive can hold a lot, and Runner has little memory. Longer lines are pictures of the page, of which only the start is needed. */
+    private const val LONGEST_LINE = 1_000_000
+    private const val MOST = 400_000_000L
+    private val KEPT = setOf("context-options", "before", "after", "console", "event")
+    private val SHOWN = Regex(""""frameUrl"\s*:\s*"(https?:[^"\\]+)"""")
+
     fun read(file: Path): Evidence? = try {
         ZipFile(file.toFile()).use { zip ->
-            fun lines(suffix: String) = zip.entries().asSequence().filter { it.name.endsWith(suffix) && '/' !in it.name }.sortedBy { it.name }.toList()
-                .flatMap { entry -> zip.getInputStream(entry).bufferedReader().useLines { all -> all.mapNotNull(::parse).toList() } }
-            val test = zip.getEntry("test.trace")?.let { entry -> zip.getInputStream(entry).bufferedReader().useLines { all -> all.mapNotNull(::parse).toList() } }.orEmpty()
-            val library = lines(".trace").filter { it !in test }
-            evidence(test, library, lines(".network"))
+            var budget = MOST
+            var shown: String? = null
+            fun lines(entry: ZipEntry, use: (String) -> Unit) = zip.getInputStream(entry).bufferedReader().use { reader ->
+                val line = StringBuilder()
+                val buffer = CharArray(65_536)
+                while (true) {
+                    val n = reader.read(buffer)
+                    if (n < 0) break
+                    budget -= n
+                    if (budget < 0) throw IOException("The trace is too large.")
+                    var from = 0
+                    while (from < n) {
+                        val end = (from until n).firstOrNull { buffer[it] == '\n' } ?: n
+                        if (line.length < LONGEST_LINE) line.appendRange(buffer, from, minOf(end, from + LONGEST_LINE - line.length))
+                        if (end < n) { use(line.toString()); line.setLength(0) }
+                        from = end + 1
+                    }
+                }
+                if (line.isNotEmpty()) use(line.toString())
+            }
+            fun events(entry: ZipEntry) = buildList {
+                lines(entry) { line ->
+                    // Pictures of the page say which page it was. The rest of them is not needed.
+                    if ("\"frame-snapshot\"" in line.take(100)) { if ("\"isMainFrame\":false" !in line) SHOWN.find(line)?.let { shown = it.groupValues[1] } }
+                    else parse(line)?.takeIf { it.text("type") in KEPT }?.let(::add)
+                }
+            }
+            val entries = zip.entries().asSequence().filter { '/' !in it.name }.sortedBy { it.name }.toList()
+            val test = entries.filter { it.name == "test.trace" }.flatMap(::events)
+            val library = entries.filter { it.name.endsWith(".trace") && it.name != "test.trace" }.flatMap(::events)
+            val network = buildList { for (entry in entries) if (entry.name.endsWith(".network")) lines(entry) { line -> parse(line)?.let(::add) } }
+            evidence(test, library, network, shown)
         }
-    } catch (_: java.io.IOException) {
+    } catch (_: IOException) {
         null
     }
 
     private fun parse(line: String): JsonObject? = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull()
 
-    private fun evidence(test: List<JsonObject>, library: List<JsonObject>, network: List<JsonObject>): Evidence {
+    private fun evidence(test: List<JsonObject>, library: List<JsonObject>, network: List<JsonObject>, shown: String?): Evidence {
         val context = library.filter { it.text("type") == "context-options" }.firstOrNull { !it.text("browserName").isNullOrEmpty() }
         val options = context?.obj("options")
         val requests = network.mapNotNull { it.obj("snapshot") }
@@ -41,15 +76,14 @@ object TraceReader {
             browser = browser(context?.text("channel") ?: context?.text("browserName"), agent),
             platform = context?.text("platform")?.let { PLATFORMS[it] ?: it },
             viewport = options?.obj("viewport")?.let { "${it.int("width")} × ${it.int("height")}" },
-            url = library.filter { it.text("type") == "frame-snapshot" }.mapNotNull { it.obj("snapshot") }
-                .lastOrNull { it.text("isMainFrame") != "false" && it.text("frameUrl")?.startsWith("http") == true }?.text("frameUrl")?.let(::withoutSecrets) ?: loads.lastOrNull()?.url,
+            url = shown?.let(::withoutSecrets) ?: loads.lastOrNull()?.url,
             steps = steps(test),
             pages = loads,
             requests = RequestCount(requests.size, api.size, api.sumOf { it.number("time")?.coerceAtLeast(0.0) ?: 0.0 }),
             failedRequests = failed.distinctBy { listOf(it.method, it.url, it.status) }.take(20),
             console = library.filter { it.text("type") == "console" && it.text("messageType") == "error" }.mapNotNull { it.text("text") }
                 .plus(library.filter { it.text("type") == "event" && it.text("method") == "pageError" }.mapNotNull { it.obj("params")?.obj("error")?.obj("error")?.text("message") })
-                .distinct().take(20),
+                .map(::withoutSecrets).distinct().take(20),
             source = "trace",
         )
     }
@@ -102,7 +136,9 @@ object TraceReader {
 
 /** Turns a call into a sentence that a person can follow. */
 object StepText {
-    private val PRIVATE = Regex("password|passwd|secret|token|pin|otp|cvv|card", RegexOption.IGNORE_CASE)
+    /** Parts of names of fields whose value nobody should read, also in some other languages. */
+    const val PRIVATE_NAMES = "pass|pwd|secret|token|otp|cvv|cvc|card|iban|pesel|\\bpin\\b|passwort|kennwort|contrase|senha|mot de passe|парол|секрет|hasł|haslo|code|код"
+    private val PRIVATE = Regex(PRIVATE_NAMES, RegexOption.IGNORE_CASE)
 
     fun of(title: String, target: String?, params: JsonObject?): String {
         val element = target?.let(::element).orEmpty()
@@ -113,7 +149,7 @@ object StepText {
             title.startsWith("Press") -> "Press ${params?.text("key") ?: "a key"} in $element"
             title.startsWith("Expect") -> "Check that $element ${expectation(title, params)}".replace(Regex(" {2,}"), " ").trim()
             else -> "$title $element".trim()
-        }
+        }.let(::withoutSecrets)
     }
 
     private fun expectation(title: String, params: JsonObject?): String {

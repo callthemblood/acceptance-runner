@@ -1,4 +1,4 @@
-import { removeIn, setIn } from './editYaml';
+import { appendTo, removeIn } from './editYaml';
 import { readConfig, type Mark, type ProjectConfig } from './readConfig';
 
 export type MarkKind = 'auto' | 'flaky' | 'known';
@@ -28,9 +28,7 @@ export function setMark(text: string, test: string, kind: MarkKind, details: { c
 
 /** Adds an item to a list of the file, and the list itself when there is none. */
 export function append(text: string, section: 'flaky_tests' | 'known_failures' | 'presets' | 'coverage_links', item: object): string {
-  const config = readConfig(text)!;
-  const length = { flaky_tests: config.flakyTests, known_failures: config.knownFailures, presets: config.presets, coverage_links: config.coverageLinks }[section].length;
-  return length === 0 ? setIn(text, [section], [item]) : setIn(text, [section, length], item);
+  return appendTo(text, section, item);
 }
 
 /** Links the test to exactly these pages. Without pages the code decides again. */

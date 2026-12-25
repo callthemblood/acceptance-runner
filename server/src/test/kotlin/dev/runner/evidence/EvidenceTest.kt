@@ -37,6 +37,29 @@ class EvidenceTest {
 
     @Test fun `a file that is not a trace gives nothing`() = assertNull(TraceReader.read(temp.resolve("x.zip").also { it.writeText("no") }))
 
+    @Test fun `a huge trace does not fill the memory`() {
+        val file = temp.resolve("trace.zip")
+        java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(file)).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("0-trace.trace"))
+            zip.write("""{"type":"context-options","browserName":"chromium","platform":"linux"}""".toByteArray() + 10)
+            val picture = """{"type":"frame-snapshot","snapshot":{"frameUrl":"http://x/last","html":"""".toByteArray() + ByteArray(3_000_000) { 'a'.code.toByte() } + """"}}""".toByteArray() + 10
+            repeat(100) { zip.write(picture) }
+        }
+        val read = TraceReader.read(file)!!
+        assertEquals("Linux" to "http://x/last", read.platform to read.url)
+    }
+
+    @Test fun `typed values are hidden in other languages too`() {
+        fun fill(target: String) = StepText.of("Fill \"x\"", target, kotlinx.serialization.json.buildJsonObject { put("value", kotlinx.serialization.json.JsonPrimitive("hunter22")) })
+        for (target in listOf("getByLabel('Пароль')", "getByLabel('Hasło')", "locator('#pwd')")) assertContains(fill(target), "•••")
+        assertContains(fill("getByLabel('Name')"), "hunter22")
+    }
+
+    @Test fun `rows of one test do not lend each other steps`() {
+        for (n in 1..2) temp.resolve("$n.json").writeText("""{"test":"A.row","evidence":{"browser":"Chrome 1","steps":[{"text":"Row $n"}]}}""")
+        assertEquals(emptyList(), EvidenceFiles.read(temp).getValue("A.row").steps)
+    }
+
     @Test fun `files written by tests`() {
         temp.resolve("a.json").writeText("""{"test":"A.x","evidence":{"browser":"chrome 1","steps":[{"text":"Open /"}],"pages":[{"url":"http://x/?access_token=abc&a=1","ms":12.5}],"new":1}}""")
         temp.resolve("b.json").writeText("{broken")

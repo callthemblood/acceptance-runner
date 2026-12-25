@@ -123,10 +123,11 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
     }
 
     /** Tests that both passed and failed on the same commits in the same environment, where only chance can make the difference. */
-    fun flaky(projectId: Long, lastRuns: Int = 30): List<FlakyTest> {
+    fun flaky(projectId: Long, lastRuns: Int = 30, sameApplication: (Run) -> Boolean = { true }): List<FlakyTest> {
         val runs = db.query(
             "SELECT id, tests_folder, COALESCE(environment, ''), commits FROM runs WHERE project_id = ? AND commits IS NOT NULL AND id IN (SELECT run_id FROM results) ORDER BY id DESC LIMIT ?", projectId, lastRuns,
         ) { it.getLong(1) to Triple(it.getString(2), it.getString(3), it.getString(4)) }
+            .filter { (id) -> get(id)?.let(sameApplication) == true }
         return runs.reversed().groupBy({ it.second }, { it.first }).values.filter { it.size > 1 }.flatMap { same ->
             same.flatMap { statuses(it).entries }.filter { it.value != TestStatus.SKIPPED }.groupBy({ it.key }, { it.value }).filterValues { it.distinct().size > 1 }.entries
         }.groupBy({ it.key }, { it.value })
@@ -142,9 +143,10 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
         TestOutcome(it.getString(1), TestStatus.valueOf(it.getString(2)), it.getString(3)?.let(FailureLabel::valueOf), it.getDouble(4), it.getString(5))
     }
 
-    /** The last run before [run] that ran everything to its end with the same tests folder. */
-    fun lastComplete(run: Run): Run? = list(RunFilter(project = run.projectId, tests = run.testsFolder)).firstOrNull {
-        it.id < run.id && it.selection is Selection.All && it.expectedTests == null && (it.status == RunStatus.PASSED || it.status == RunStatus.FAILED)
+    /** The last run before [run] that ran everything to its end with the same tests folder and environment, and with [sameTests] also with the same test code. */
+    fun lastComplete(run: Run, sameTests: Boolean = false): Run? = list(RunFilter(project = run.projectId, tests = run.testsFolder)).firstOrNull {
+        fun code(of: Run) = of.refs.firstOrNull { ref -> ref.folder == run.testsFolder }?.sha
+        it.id < run.id && it.environment == run.environment && (!sameTests || code(it) == code(run)) && it.selection is Selection.All && it.expectedTests == null && (it.status == RunStatus.PASSED || it.status == RunStatus.FAILED)
     }
 
     fun saveEvidence(id: Long, evidence: Map<String, Evidence>) = db.transaction {

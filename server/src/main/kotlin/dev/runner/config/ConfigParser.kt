@@ -42,6 +42,7 @@ private fun Section.project(): ProjectConfig {
     val known = items("known_failures") { KnownFailure(required("test"), text("cause"), text("note")) }
     val flaky = items("flaky_tests") { FlakyMark(required("test"), text("note")) }
     val presets = items("presets") { preset(folders, environments) }
+    presets.groupBy { it.name }.filter { it.key.isNotEmpty() && it.value.size > 1 }.keys.forEach { error("presets", "Two saved runs are named \"$it\".") }
     val links = items("coverage_links") { CoverageLink(required("test"), required("page")) }
     ignore("release")
     reportUnknown()

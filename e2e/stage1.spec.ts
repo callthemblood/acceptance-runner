@@ -35,7 +35,8 @@ async function startRun(page: Page) {
   await expect(run).toBeVisible();
 }
 
-const status = (page: Page, text: string) => page.getByRole('main').getByText(text, { exact: true }).first();
+/** The status next to the number of the run. A tile with counts has the same words. */
+const status = (page: Page, text: string) => page.getByRole('heading', { name: /^Run \d+$/ }).locator('..').getByText(text, { exact: true });
 
 async function expectOneFailure(page: Page, name: RegExp, cause: RegExp) {
   await expect(status(page, 'Failed')).toBeVisible({ timeout: LONG });
@@ -71,14 +72,14 @@ test.describe('two repositories, Selenium and Docker Compose', () => {
   });
 
   test('a broken application gives one new failure with a screenshot', async ({ page }) => {
-    await page.getByLabel('Branch of app', { exact: true }).selectOption('broken');
+    await page.getByRole('combobox', { name: 'Branch of app', exact: true }).selectOption('broken');
     await startRun(page);
     await expectOneFailure(page, /counts_the_total/, /expected: <8> but was: <6>/);
     expect(containers()).toEqual([]);
   });
 
   test('Stop ends the tests and the application', async ({ page }) => {
-    await page.getByLabel('Branch of tests', { exact: true }).selectOption('slow');
+    await page.getByRole('combobox', { name: 'Branch of tests', exact: true }).selectOption('slow');
     await startRun(page);
     await expect(page.getByRole('listitem', { name: /^Tests: running/ })).toBeVisible({ timeout: LONG });
     expect(containers()).toHaveLength(1);
@@ -122,7 +123,7 @@ test.describe('one repository and Playwright', () => {
   test('a broken application gives one new failure with a screenshot', async ({ page }) => {
     await openProject(page, 'new', file);
     await page.getByRole('link', { name: 'New run' }).click();
-    await page.getByLabel('Branch of tracker', { exact: true }).selectOption('broken');
+    await page.getByRole('combobox', { name: 'Branch of tracker', exact: true }).selectOption('broken');
     await startRun(page);
     await expectOneFailure(page, /reaches the goal/, /toHaveText/);
     await expect(page.getByRole('link', { name: 'trace.zip' })).toBeVisible();

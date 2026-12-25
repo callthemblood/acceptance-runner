@@ -71,7 +71,10 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
 
     /** Leaves a trace in History of a scheduled run that could not start. */
     fun refused(projectId: Long, preset: Preset, reason: String): Run {
-        val run = store.create(RunRequest(projectId, mapOf(preset.tests to (preset.branches[preset.tests] ?: "default")), preset.tests, preset.environment, origin = preset.name))
+        val wanted = RunRequest(projectId, preset.branches, preset.tests, preset.environment, confirmed = true, origin = preset.name)
+        // With all its branches, so that Repeat starts what the schedule would have.
+        val checked = try { projects.get(projectId)?.let { check(wanted, ConfigFile(Path.of(it.configPath)).read().valid()) } } catch (_: IOException) { null } catch (_: InvalidConfig) { null } catch (_: InvalidRequest) { null }
+        val run = store.create(checked ?: wanted)
         end(run, RunStatus.ERROR, reason)
         return run
     }
@@ -166,6 +169,9 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
         if (environment?.confirm == true && !request.confirmed) throw ConfirmationRequired(request.environment)
         if (request.selection is Selection.Names && request.selection.names.isEmpty()) throw InvalidRequest("Choose at least one test.")
         val used = config.folders.filter { (key, folder) -> folder.use == FolderUse.APP || key == request.testsFolder || key == environment?.folder }
+        if (request.commits.isNotEmpty()) used.keys.firstOrNull { it !in request.commits }?.let {
+            throw InvalidRequest("Folder $it was not part of that run, so it cannot be repeated on the same commits. Start a new run.")
+        }
         return request.copy(refs = used.mapValues { (key, folder) -> request.refs[key] ?: config.repos.getValue(folder.repo).branch }, commits = request.commits.filterKeys { it in used })
     }
 

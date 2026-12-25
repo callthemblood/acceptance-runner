@@ -170,6 +170,57 @@ class CoverageTest {
         assertEquals(listOf(PageTest("goals.spec.ts › left", "element")), coverage.pages.single { it.path == "/" }.tests)
     }
 
+    @Test fun `react pages behind wrappers and constants`() {
+        app.file("package.json", "{}")
+        app.file("tsconfig.json", "{ \"compilerOptions\": { \"paths\": { \"@pages/*\": [\"./src/pages/*\"] } } }")
+        app.file("src/paths.ts", "export const ROUTES = { CART: '/cart', orders: { LIST: '/orders' } } as const;")
+        app.file("src/pages/Cart.tsx", "export function CartPage() { return <p data-testid=\"total\" />; }")
+        app.file("src/pages/Orders.tsx", "export function OrdersPage() { return <p data-testid=\"list\" />; }")
+        app.file("src/main.tsx", """
+            import { CartPage } from '@pages/Cart';
+            import { OrdersPage } from '@pages/Orders';
+            const x = <Routes>
+              <Route path={ROUTES.CART} element={<RequireAuth><CartPage /></RequireAuth>} />
+              <Route path={ROUTES.orders.LIST} element={<Suspense fallback={<Spinner />}><OrdersPage /></Suspense>} />
+              <Route path={build('x')} element={<CartPage />} />
+            </Routes>;
+        """)
+        val finder = AppPages(app)
+        assertEquals(listOf("/cart" to setOf("total"), "/orders" to setOf("list")), finder.find(null).map { it.path to it.elements })
+        assertEquals(listOf("build('x')"), finder.skipped)
+    }
+
+    @Test fun `angular routes through aliases and default exports`() {
+        app.file("angular.json", "{}")
+        app.file("tsconfig.json", "{ \"compilerOptions\": { \"baseUrl\": \"./\", \"paths\": { \"@app/*\": [\"src/app/*\"] } } }")
+        app.file("src/app/app.routes.ts", "export default [{ path: 'cart', loadChildren: () => import('@app/cart/cart.routes') }, { path: 'help', component: HelpComponent }] satisfies Routes;")
+        app.file("src/app/cart/cart.routes.ts", "export default [{ path: 'pay', loadComponent: () => import('@app/cart/pay').then(m => m.PayComponent) }] satisfies Routes;")
+        app.file("src/app/cart/pay.ts", "@Component({ selector: 'pay', template: `<b data-testid=\"ok\"></b>` }) export class PayComponent {}")
+        assertEquals(listOf("/cart/pay" to setOf("ok"), "/help" to emptySet()), AppPages(app).find(null).map { it.path to it.elements })
+    }
+
+    @Test fun `java annotations with braces`() {
+        tests.file("ATest.java", """
+            package demo;
+            class ATest {
+              @Test(groups = {"smoke"}) public void one() { go(); }
+              @ParameterizedTest @CsvSource({"a, b", "c, d"}) void two(String a, String b) { go(); }
+              @Test void three() { go(); }
+            }
+        """)
+        assertEquals(listOf("demo.ATest.one", "demo.ATest.two", "demo.ATest.three"), TestSources.find(tests).map { it.name })
+    }
+
+    @Test @org.junit.jupiter.api.Timeout(20) fun `large suites are read quickly`() {
+        app.file("package.json", "{}")
+        app.file("src/main.jsx", "createRoot(x).render(<BrowserRouter><Routes>" + (1..100).joinToString("") { "<Route path=\"/p$it\" element={<P$it/>} />" } + "</Routes></BrowserRouter>);\n" +
+            (1..100).joinToString("\n") { p -> "function P$p() { return <p>" + (1..12).joinToString("") { "<i data-testid=\"e$p-$it\" />" } + "</p>; }" })
+        for (file in 1..100) tests.file("t$file.spec.ts", (1..20).joinToString("\n") { "test('t$it', async ({ page }) => { await page.goto('/p$file'); await page.getByTestId('e$file-${it % 12 + 1}').click(); await page.locator('[data-testid=\"e$file-1\"]').click(); });" })
+        val coverage = CoverageScanner.scan(listOf(CoverageScanner.App("web", app, null, "data-testid")), CoverageScanner.Tests(tests, null), "now", emptyMap())
+        assertEquals(2000, coverage.tests.size)
+        assertEquals(20, coverage.pages.single { it.path == "/p7" }.elements.single { it.id == "e7-1" }.tests.size)
+    }
+
     @Test fun `fields that the constructor fills`() {
         app.file("package.json", "{}")
         app.file("src/main.jsx", "createRoot(x).render(<BrowserRouter><Routes><Route path=\"/goals\" element={<Goals/>} /></Routes></BrowserRouter>);\nfunction Goals() { return <p><i data-testid=\"goal\" /><i data-testid=\"other\" /></p>; }")
@@ -196,8 +247,8 @@ class CoverageTest {
         """)
         assertEquals(
             listOf("Open http://localhost:8180/cart", "Cart: add item \"Tea\"", "Enter ••• in \"password\"", "Click \"pay\"", "Check: assertEquals(\"8\", cart.total())"),
-            TestSources.steps(tests, "demo.CartTest.pays").map { it.text },
+            TestSources.steps(TestSources.find(tests), "demo.CartTest.pays").map { it.text },
         )
-        assertEquals(emptyList(), TestSources.steps(tests, "demo.CartTest.other"))
+        assertEquals(emptyList(), TestSources.steps(TestSources.find(tests), "demo.CartTest.other"))
     }
 }

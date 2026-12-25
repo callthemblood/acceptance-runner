@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../../api/client';
 import type { Run, TestStatus } from '../../api/types';
-import { duration, seconds, STATUS, total, when } from '../../components/runText';
+import { duration, isActive, seconds, STATUS, total, when } from '../../components/runText';
 import { Chip, Problem, Select, Table } from '../../components/ui';
 import { Trends } from './Trends';
 import { useConfig } from '../../project/ProjectContext';
@@ -12,7 +12,8 @@ export function History() {
   const [params, setParams] = useSearchParams();
   const tests = params.get('tests') ?? '', branch = params.get('branch') ?? '', days = Number(params.get('days') ?? 7);
   const filter = { project: project.id, tests: tests || undefined, branch: branch || undefined, days };
-  const { data: runs, error } = useQuery({ queryKey: ['runs', filter], queryFn: () => api.runs(filter) });
+  const { data: runs, error } = useQuery({ queryKey: ['runs', filter], queryFn: () => api.runs(filter),
+    refetchInterval: (query) => (query.state.data?.some((r) => isActive(r.status)) ? 3000 : false) });
   const set = (key: string) => (value: string) =>
     setParams((now) => { const next = new URLSearchParams(now); if (value) next.set(key, value); else next.delete(key); return next; }, { replace: true });
 
@@ -75,8 +76,10 @@ const Result = ({ status }: { status: TestStatus | null }) => status === null
   : <Chip tone={status === 'PASSED' ? 'good' : status === 'FAILED' ? 'bad' : 'plain'}>{status === 'PASSED' ? 'Passed' : status === 'FAILED' ? 'Failed' : 'Skipped'}</Chip>;
 
 function Changes({ runs }: { runs: Run[] }) {
-  const after = runs.find((r) => r.counts);
-  const before = runs.find((r) => r.counts && after && r.id < after.id && r.testsFolder === after.testsFolder);
+  // A run that did not finish would show all its missing tests as changes.
+  const whole = (r: Run) => r.counts !== null && r.expectedTests === null && (r.status === 'PASSED' || r.status === 'FAILED');
+  const after = runs.find(whole);
+  const before = runs.find((r) => whole(r) && after && r.id < after.id && r.testsFolder === after.testsFolder);
   const { data } = useQuery({ queryKey: ['compare', before?.id, after?.id], queryFn: () => api.compare(before!.id, after!.id), enabled: Boolean(before && after) });
   if (!before || !after || !data) return null;
   return (

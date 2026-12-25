@@ -72,6 +72,7 @@ data class Outcome(val expected: String?, val actual: String?) {
     }
 }
 
-/** An address without what may open someone's account. */
-fun withoutSecrets(url: String): String = url.replace(Regex("""([?&#][^=&#]*(?:token|key|secret|password|code|session|auth|signature)[^=&#]*=)[^&#]*""", RegexOption.IGNORE_CASE), "$1***")
-    .replace(Regex("^([a-z+]+://)[^/@?]*@"), "$1")
+private val SECRET_PARAMETER = Regex("""([?&#][^=&#\s]*(?:token|key|secret|password|code|session|auth|signature)[^=&#\s]*=)[^&#\s"'<>)]*""", RegexOption.IGNORE_CASE)
+private val SIGN_IN = Regex("""([a-z][a-z+]*://)[^/@?\s"']*@""", RegexOption.IGNORE_CASE)
+/** An address, or a text with addresses, without what may open someone's account. */
+fun withoutSecrets(text: String): String = text.replace(SECRET_PARAMETER, "$1***").replace(SIGN_IN, "$1")

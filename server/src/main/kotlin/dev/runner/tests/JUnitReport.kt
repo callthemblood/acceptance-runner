@@ -26,6 +26,8 @@ data class TestResult(
     val cause: String? = null,
     val details: String? = null,
     val attachments: List<String> = emptyList(),
+    /** Playwright reports a test that never got its turn as skipped too, but only a skip that someone wrote has a reason. */
+    val unexplained: Boolean = false,
 )
 
 /** The report cannot be read, or the command that makes it cannot be built. */
@@ -99,6 +101,7 @@ object JUnitReport {
             details = text?.let(::plainDetails)?.ifBlank { null },
             attachments = case.child("system-out")?.textContent.orEmpty().let(ATTACHMENT::findAll)
                 .map { file.toAbsolutePath().parent.resolve(it.groupValues[1]).normalize().toString() }.distinct().toList(),
+            unexplained = isPlaywright(case) && case.child("skipped") != null && case.getElementsByTagName("property").let { all -> (0 until all.length).none { (all.item(it) as Element).getAttribute("name") in setOf("skip", "fixme") } },
         )
     }
 

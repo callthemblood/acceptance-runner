@@ -14,6 +14,7 @@ import dev.runner.run.CommandsNotApproved
 import dev.runner.run.InvalidRequest
 import dev.runner.run.NotFound
 import dev.runner.run.isBelow
+import dev.runner.run.startsApplication
 import dev.runner.scan.FolderScanner
 import dev.runner.store.Project
 import dev.runner.store.delete
@@ -79,7 +80,11 @@ fun Route.projectRoutes(app: App) {
         }
         call.respond(found.map { it.toMessage() })
     }
-    get("/projects/{id}/flaky") { call.respond(app.runs.flaky(project(app).id)) }
+    get("/projects/{id}/flaky") { 
+        val project = project(app)
+        val config = (read(project).parsed as? ParseResult.Ok)?.config
+        call.respond(app.runs.flaky(project.id) { config == null || config.startsApplication(it) })
+    }
     get("/projects/{id}/tests") { call.respond(tests(app, project(app), call.request.queryParameters["tests"])) }
 
     get("/projects/{id}/presets") {
