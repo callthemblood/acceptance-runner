@@ -5,7 +5,7 @@ import { api } from '../../api/client';
 import type { FoundRepository } from '../../api/types';
 import { Field, Problem, Select } from '../../components/ui';
 import { AddProject } from '../../project/AddProject';
-import { foldersOf, suggestStart, writeProject, type SetupFolder, type Start, type StartKind, type Use } from './newProject';
+import { foldersOf, suggestStart, writeProject, type SetupFolder, type Start, type StartKind, type Use } from './projectFile';
 
 const FRAMEWORKS = [{ value: 'playwright', label: 'Playwright' }, { value: 'selenium', label: 'Selenium' }, { value: 'appium', label: 'Appium (phones)' }];
 const COMMAND: Record<string, string> = { playwright: 'npx playwright test', selenium: './gradlew test --tests {filter}', appium: './gradlew test --tests {filter}' };
