@@ -1,0 +1,43 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useState } from 'react';
+import { NavLink, Route, Routes } from 'react-router';
+import { ApiError } from './api/client';
+import { NewRun } from './pages/NewRun/NewRun';
+import { ProjectProvider, useProject } from './project/ProjectContext';
+
+const TABS = [['/', 'New run']] as const;
+
+function Header() {
+  const { projects, project, choose } = useProject();
+  return (
+    <header className="top">
+      <strong className="brand">Runner</strong>
+      <nav aria-label="Sections">{TABS.map(([to, name]) => <NavLink key={to} to={to} end={to === '/'}>{name}</NavLink>)}</nav>
+      <label className="row"><span className="quiet">Project</span>
+        <select style={{ width: 'auto' }} value={project.id} onChange={(e) => choose(Number(e.target.value))}>
+          {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </label>
+    </header>
+  );
+}
+
+/** Pages keep their own form state, so another project starts them afresh. */
+function Pages() {
+  const { project } = useProject();
+  return (
+    <main key={project.id}>
+      <Routes>
+        <Route path="/" element={<NewRun />} />
+        <Route path="*" element={<h1>Page not found</h1>} />
+      </Routes>
+    </main>
+  );
+}
+
+export function App() {
+  const [queries] = useState(() => new QueryClient({
+    defaultOptions: { queries: { retry: (count, error) => error instanceof ApiError && error.status === 0 && count < 1, retryDelay: 200 } },
+  }));
+  return <QueryClientProvider client={queries}><ProjectProvider><Header /><Pages /></ProjectProvider></QueryClientProvider>;
+}

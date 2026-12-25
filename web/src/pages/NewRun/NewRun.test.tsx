@@ -1,0 +1,98 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { fakeApi, oneRepo, result, run } from '../../test/fakeApi';
+import { openApp, pick } from '../../test/renderApp';
+
+const started = (sent: { path: string; body: unknown }[]) => sent.filter((s) => s.path === '/api/runs').map((s) => s.body);
+
+test('several repositories: each one has its own branch', async () => {
+  const sent = fakeApi();
+  const user = openApp();
+  await pick(user, 'Branch of crm-web', 'fix/filters');
+  await user.click(screen.getByRole('button', { name: 'Start run' }));
+  await waitFor(() => expect(started(sent)).toEqual([{
+    projectId: 1, refs: { api: 'develop', web: 'fix/filters', e2e: 'main' }, testsFolder: 'e2e',
+    environment: 'local', selection: { type: 'all' }, confirmed: false,
+  }]));
+});
+
+test('one repository: one branch for every folder', async () => {
+  const sent = fakeApi({ config: oneRepo });
+  const user = openApp();
+  await screen.findByLabelText('Branch of tracker');
+  expect(screen.getAllByLabelText(/^Branch of/)).toHaveLength(1);
+  expect(screen.getByRole('row', { name: /test\/acceptance Tests/ })).toBeVisible();
+  await pick(user, 'Branch of tracker', 'main');
+  await user.click(screen.getByRole('button', { name: 'Start run' }));
+  await waitFor(() => expect(started(sent)[0]).toMatchObject({ refs: { app: 'main', acceptance: 'main' }, environment: null }));
+});
+
+test('tests can come from another branch of the same repository', async () => {
+  const sent = fakeApi({ config: oneRepo });
+  const user = openApp();
+  await user.click(await screen.findByLabelText('Take tests from another branch'));
+  await pick(user, 'Tests branch', 'fix/filters');
+  await user.click(screen.getByRole('button', { name: 'Start run' }));
+  await waitFor(() => expect(started(sent)[0]).toMatchObject({ refs: { app: 'dev', acceptance: 'fix/filters' } }));
+});
+
+test('changed commands are shown and need approval before the run', async () => {
+  let approved = false;
+  const sent = fakeApi({},
+    http.post('/api/projects/1/commands/approve', () => { approved = true; return new HttpResponse(null, { status: 204 }); }),
+    http.post('/api/runs', () => approved
+      ? HttpResponse.json(run({ id: 130, status: 'QUEUED' }))
+      : HttpResponse.json({ error: 'commands_not_approved', message: 'Commands changed.', commands: ['docker compose up -d'], hash: 'c9' }, { status: 409 })));
+  const user = openApp();
+  await user.click(await screen.findByRole('button', { name: 'Start run' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Check the commands' });
+  expect(within(dialog).getByText('docker compose up -d')).toBeVisible();
+  expect(started(sent)).toHaveLength(1);
+  await user.click(within(dialog).getByRole('button', { name: 'Approve and run' }));
+  await waitFor(() => expect(started(sent)).toHaveLength(2));
+  expect(sent.find((s) => s.path.endsWith('/approve'))?.body).toEqual({ hash: 'c9' });
+});
+
+test('a shared environment asks before the run', async () => {
+  const sent = fakeApi();
+  const user = openApp();
+  await pick(user, 'Environment', 'staging');
+  await user.click(screen.getByRole('button', { name: 'Start run' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Run against staging?' });
+  expect(started(sent)).toHaveLength(0);
+  await user.click(within(dialog).getByRole('button', { name: 'Run tests' }));
+  await waitFor(() => expect(started(sent)[0]).toMatchObject({ environment: 'staging', confirmed: true }));
+});
+
+test('only the failures of the last run can be run again', async () => {
+  const sent = fakeApi({
+    runs: [run({ id: 127, status: 'FAILED', counts: { passed: 1, new: 1, known: 0, flaky: 0, skipped: 0 } })],
+    results: { 127: [result(), result({ name: 'CartTest.removes_item', status: 'FAILED', label: 'NEW' })] },
+  });
+  const user = openApp();
+  await pick(user, 'What to run', 'Only failures of run 127');
+  await user.click(screen.getByRole('button', { name: 'Start run' }));
+  await waitFor(() => expect(started(sent)[0]).toMatchObject({ selection: { type: 'names', names: ['CartTest.removes_item'] } }));
+});
+
+test('without projects the page asks to add one', async () => {
+  const sent = fakeApi({ projects: [] });
+  const user = openApp();
+  await user.type(await screen.findByLabelText('Path to runner.yaml'), '/demo/runner.yaml');
+  await user.click(screen.getByRole('button', { name: 'Add a project' }));
+  await waitFor(() => expect(sent[0]).toMatchObject({ path: '/api/projects', body: { configPath: '/demo/runner.yaml' } }));
+});
+
+test('a file with mistakes shows them instead of the form', async () => {
+  fakeApi({ errors: [{ line: 6, field: 'folders.e2e.repo', message: 'Repository "x" is not defined in repos.' }] });
+  openApp();
+  expect(await screen.findByText(/Line 6: Repository "x" is not defined in repos\./)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Start run' })).toBeNull();
+});
+
+test('a repository without access says so', async () => {
+  fakeApi({}, http.get('/api/projects/1/repos/crm-web/branches', () =>
+    HttpResponse.json({ error: 'git', message: 'Git has no access to crm-web. Check the key or sign-in on this computer.' }, { status: 502 })));
+  openApp();
+  expect(await screen.findByText(/Git has no access to crm-web/)).toBeVisible();
+});
