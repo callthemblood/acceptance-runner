@@ -1,0 +1,83 @@
+package dev.runner.tests
+
+import dev.runner.config.FolderConfig
+import java.nio.file.Path
+
+sealed interface Selection {
+    data object All : Selection
+    data class Names(val names: List<String>) : Selection
+}
+
+/** [resultsGlob] is relative to the folder, or absolute. */
+data class TestCommand(val command: String, val env: Map<String, String>, val resultsGlob: String)
+
+/** Knows how to choose tests and where a framework leaves its JUnit XML. */
+interface TestFramework {
+    fun command(folder: FolderConfig, selection: Selection, reportDir: Path): TestCommand
+}
+
+fun frameworkOf(id: String): TestFramework = when (id) {
+    "selenium" -> Selenium
+    "playwright" -> Playwright
+    else -> error("Unknown framework $id")
+}
+
+private fun quoted(text: String) = "'" + text.replace("'", "'\\''") + "'"
+
+private object Selenium : TestFramework {
+    /** An option in front, then the word with the filter: `--tests {filter}` or `-Dtest={filter}`. */
+    private val FILTER = Regex("""(?:(-\S+)\s+)?(\S*)\{filter}(\S*)""")
+
+    override fun command(folder: FolderConfig, selection: Selection, reportDir: Path): TestCommand {
+        val run = folder.run.orEmpty()
+        val command = when (selection) {
+            Selection.All -> FILTER.replace(run) { if (it.isAlone()) "" else it.groupValues[1] }.replace(Regex(" {2,}"), " ").trim()
+            is Selection.Names -> {
+                if ("{filter}" !in run) throw ReportException("The test command has no {filter}, so Runner cannot run only some of the tests.")
+                FILTER.replace(run) { filter(it, selection.names) }
+            }
+        }
+        return TestCommand(command, emptyMap(), folder.results ?: "build/test-results/**/*.xml")
+    }
+
+    private fun MatchResult.isAlone() = groupValues[2].trim('"', '\'').isEmpty() && groupValues[3].trim('"', '\'').isEmpty()
+
+    private fun filter(match: MatchResult, names: List<String>): String {
+        val (option, before, after) = match.destructured
+        val patterns = names.map(::pattern).distinct()
+        if (match.isAlone()) return patterns.joinToString(" ") { listOf(option, quoted(it)).filter(String::isNotEmpty).joinToString(" ") }
+        // Maven separates the method with a hash.
+        val list = if (before.startsWith("-Dtest=") || before.startsWith("-Dit.test=")) patterns.map { it.substringBeforeLast('.') + "#" + it.substringAfterLast('.') } else patterns
+        return listOf(option, before + quoted(list.joinToString(",")) + after).filter(String::isNotEmpty).joinToString(" ")
+    }
+
+    /** Reports show parameters after the method's name, and build tools do not find a test by them. */
+    private fun pattern(name: String): String {
+        val parameters = Regex("""(\.\[|\s*\(|\[).*$""").find(name) ?: return name
+        return name.take(parameters.range.first) + if (parameters.value.startsWith(".")) ".*" else "*"
+    }
+}
+
+private object Playwright : TestFramework {
+    private const val SEPARATOR = " › "
+    private val PROJECT = Regex("""^\[[^]]*]$""")
+
+    override fun command(folder: FolderConfig, selection: Selection, reportDir: Path): TestCommand {
+        val run = folder.run.orEmpty()
+        val report = reportDir.resolve("junit.xml").toString()
+        val command = buildString {
+            append(run)
+            if (Regex("""^npm\s""").containsMatchIn(run) && !Regex("""\s--(\s|$)""").containsMatchIn(run)) append(" --")
+            append(" --reporter=list,junit")
+            if (selection is Selection.Names) append(" --grep ").append(quoted(selection.names.map(::pattern).distinct().joinToString("|")))
+        }
+        return TestCommand(command, mapOf("PLAYWRIGHT_JUNIT_OUTPUT_FILE" to report), report)
+    }
+
+    /** Playwright matches the titles joined with spaces, without the marks used in a report. */
+    private fun pattern(name: String): String {
+        val parts = name.split(SEPARATOR).let { if (PROJECT.matches(it.first())) it.drop(1) else it }
+        val titles = if (parts.size > 1) parts.drop(1) else parts
+        return titles.joinToString(" ").replace(Regex("""[\\^$.*+?()\[\]{}|/]""")) { "\\" + it.value }
+    }
+}

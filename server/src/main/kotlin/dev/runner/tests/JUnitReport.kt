@@ -1,0 +1,92 @@
+package dev.runner.tests
+
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import org.xml.sax.SAXException
+import org.xml.sax.helpers.DefaultHandler
+import java.io.IOException
+import java.nio.file.Path
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.io.path.inputStream
+import kotlin.io.path.name
+
+enum class TestStatus { PASSED, FAILED, SKIPPED }
+
+/** [name] is `Class.method` or `file › title`. [attachments] are absolute paths as the report gives them: check them before use. */
+data class TestResult(
+    val name: String,
+    val status: TestStatus,
+    val seconds: Double,
+    val cause: String? = null,
+    val details: String? = null,
+    val attachments: List<String> = emptyList(),
+)
+
+/** The report cannot be read, or the command that makes it cannot be built. */
+class ReportException(message: String) : Exception(message)
+
+object JUnitReport {
+    private val ATTACHMENT = Regex("""\[\[ATTACHMENT\|(.+?)]]""")
+    /** Before 1.5x Playwright wrote the place of the test where the message belongs. */
+    private val PLACE = Regex("""^\S+:\d+:\d+ .*""")
+    private val ERROR_LINE = Regex("""^\s*(\w*Error: .+|Test timeout of .+)""")
+
+    fun read(files: List<Path>): List<TestResult> {
+        val found = files.flatMap(::readFile)
+        val repeated = found.groupingBy { it.second.name }.eachCount().filterValues { it > 1 }.keys
+        val seen = mutableMapOf<String, Int>()
+        return found.map { (project, result) ->
+            val name = if (result.name in repeated && project != null) "[$project] › ${result.name}" else result.name
+            val count = seen.merge(name, 1, Int::plus)!!
+            result.copy(name = if (count == 1) name else "$name #$count")
+        }
+    }
+
+    /** Results with the Playwright project they ran in, if there is one. */
+    private fun readFile(file: Path): List<Pair<String?, TestResult>> {
+        val root = try {
+            // No document type means no entities, so a report cannot make Runner read other files.
+            val factory = DocumentBuilderFactory.newInstance().apply { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            file.inputStream().use { factory.newDocumentBuilder().apply { setErrorHandler(DefaultHandler()) }.parse(it) }.documentElement
+        } catch (e: SAXException) {
+            throw ReportException("The report ${file.name} is damaged: ${e.message}")
+        } catch (e: IOException) {
+            throw ReportException("The report ${file.name} cannot be read: ${e.message}")
+        }
+        val cases = root.getElementsByTagName("testcase")
+        return (0 until cases.length).map { i ->
+            val case = cases.item(i) as Element
+            val project = (case.parentNode as? Element)?.getAttribute("hostname")?.ifEmpty { null }.takeIf { isPlaywright(case) }
+            project to result(case, file)
+        }
+    }
+
+    private fun isPlaywright(case: Element) = Regex("""\.[cm]?[jt]sx?$""").containsMatchIn(case.getAttribute("classname"))
+
+    private fun result(case: Element, file: Path): TestResult {
+        val group = case.getAttribute("classname")
+        val title = case.getAttribute("name").removeSuffix("()")
+        val name = when { group.isEmpty() -> title; isPlaywright(case) -> "$group › $title"; else -> "$group.$title" }
+        val failure = case.child("failure") ?: case.child("error")
+        val text = failure?.textContent?.trim('\n', '\r')
+        return TestResult(
+            name = name,
+            status = when { failure != null -> TestStatus.FAILED; case.child("skipped") != null -> TestStatus.SKIPPED; else -> TestStatus.PASSED },
+            seconds = case.getAttribute("time").replace(",", "").toDoubleOrNull() ?: 0.0,
+            cause = failure?.let { cause(it.getAttribute("message"), text.orEmpty()) },
+            details = text?.ifBlank { null },
+            attachments = case.child("system-out")?.textContent.orEmpty().let(ATTACHMENT::findAll)
+                .map { file.toAbsolutePath().parent.resolve(it.groupValues[1]).normalize().toString() }.distinct().toList(),
+        )
+    }
+
+    private fun cause(message: String, text: String): String {
+        val given = message.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+        if (given != null && !PLACE.matches(given)) return given
+        return text.lineSequence().firstNotNullOfOrNull { ERROR_LINE.find(it)?.groupValues?.get(1) }
+            ?: given ?: text.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: "No reason given."
+    }
+
+    private fun Element.child(tag: String): Element? =
+        generateSequence(firstChild) { it.nextSibling }.firstOrNull { it.nodeType == Node.ELEMENT_NODE && it.nodeName == tag } as Element?
+}
