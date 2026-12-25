@@ -438,10 +438,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         if let url = saved.removeValue(forKey: ObjectIdentifier(download)) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
-    /// The page may not put a picture on the clipboard here, so it asks for that.
+    /// Copying from the page: a report with its formatting, or a picture.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any], let text = body["copyImage"] as? String, let url = URL(string: text),
-              url.scheme == "http", isOwn(url) else { return }
+        guard message.frameInfo.isMainFrame, isOwn(message.frameInfo.request.url), let body = message.body as? [String: Any] else { return }
+        if let html = body["copyHtml"] as? String, let text = body["copyText"] as? String {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("<meta charset=utf-8>" + html, forType: .html)
+            NSPasteboard.general.setString(text, forType: .string)
+            return
+        }
+        guard let text = body["copyImage"] as? String, let url = URL(string: text), url.scheme == "http", isOwn(url) else { return }
         URLSession.shared.dataTask(with: url) { data, _, _ in
             DispatchQueue.main.async {
                 guard let data, let picture = NSImage(data: data) else { NSSound.beep(); return }

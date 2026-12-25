@@ -1,9 +1,11 @@
 /** The Mac application gives the page a way to its clipboard. A browser has its own. */
-interface Host { postMessage(message: { copyImage: string }): void }
+interface Host { postMessage(message: { copyImage: string } | { copyHtml: string; copyText: string }): void }
 const host = (): Host | undefined => (window as { webkit?: { messageHandlers?: { runner?: Host } } }).webkit?.messageHandlers?.runner;
 
 /** Copies with formatting for editors that take it, and as plain text for the others. */
 export async function copyRich(html: string, text: string): Promise<void> {
+  const app = host();
+  if (app) { app.postMessage({ copyHtml: html, copyText: text }); return; }
   if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);

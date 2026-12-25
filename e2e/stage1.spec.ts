@@ -71,14 +71,14 @@ test.describe('two repositories, Selenium and Docker Compose', () => {
   });
 
   test('a broken application gives one new failure with a screenshot', async ({ page }) => {
-    await page.getByLabel('Branch of app').selectOption('broken');
+    await page.getByLabel('Branch of app', { exact: true }).selectOption('broken');
     await startRun(page);
     await expectOneFailure(page, /counts_the_total/, /expected: <8> but was: <6>/);
     expect(containers()).toEqual([]);
   });
 
   test('Stop ends the tests and the application', async ({ page }) => {
-    await page.getByLabel('Branch of tests').selectOption('slow');
+    await page.getByLabel('Branch of tests', { exact: true }).selectOption('slow');
     await startRun(page);
     await expect(page.getByRole('listitem', { name: /^Tests: running/ })).toBeVisible({ timeout: LONG });
     expect(containers()).toHaveLength(1);
@@ -122,7 +122,7 @@ test.describe('one repository and Playwright', () => {
   test('a broken application gives one new failure with a screenshot', async ({ page }) => {
     await openProject(page, 'new', file);
     await page.getByRole('link', { name: 'New run' }).click();
-    await page.getByLabel('Branch of tracker').selectOption('broken');
+    await page.getByLabel('Branch of tracker', { exact: true }).selectOption('broken');
     await startRun(page);
     await expectOneFailure(page, /reaches the goal/, /toHaveText/);
     await expect(page.getByRole('link', { name: 'trace.zip' })).toBeVisible();
