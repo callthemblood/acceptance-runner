@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 const examples = join(process.env.E2E_FOLDER!, 'examples');
-const LONG = 8 * 60_000;
+const LONG = 3 * 60_000;
 
 const containers = () => execFileSync('docker', ['ps', '-a', '--format', '{{.Names}}'], { encoding: 'utf8' }).split('\n').filter((n) => n.startsWith('runner-'));
 
@@ -154,7 +154,7 @@ test.describe('one repository and Playwright', () => {
     await page.getByRole('button', { name: 'Save' }).click();
     await expect.poll(() => readFileSync(file, 'utf8')).toMatch(/known_failures:[\s\S]*reaches the goal/);
     await page.getByRole('link', { name: 'History' }).click();
-    await page.getByRole('table', { name: 'Runs' }).getByRole('link', { name: /^Report of run/ }).first().click();
+    await page.getByRole('row', { name: /Repeat of run/ }).getByRole('link', { name: /^Report of run/ }).click();
     await page.getByRole('button', { name: 'Repeat run' }).click();
     await expect(status(page, 'Passed')).toBeVisible({ timeout: LONG });
     await expect(page.getByLabel('Results')).toContainText('Known failures1');
