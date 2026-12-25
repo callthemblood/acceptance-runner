@@ -1,0 +1,118 @@
+import { useState } from 'react';
+import { Link } from 'react-router';
+import type { ConfigFile } from '../../api/types';
+import { Dialog, Field, Problem, Table } from '../../components/ui';
+import { setIn } from '../../config/editYaml';
+import { readConfig, type ProjectConfig } from '../../config/readConfig';
+import { ErrorList, useDraft, type Draft } from '../../config/useDraft';
+import { AddProject } from '../../project/AddProject';
+import { useConfig } from '../../project/ProjectContext';
+
+export function Configuration() {
+  const { project, file, error } = useConfig();
+  if (error) return <Problem error={error} />;
+  if (!file) return <p className="quiet">Loading…</p>;
+  return <Editor project={project.id} name={project.name} path={project.configPath} file={file} />;
+}
+
+function Editor({ project, name, path, file }: { project: number; name: string; path: string; file: ConfigFile }) {
+  const draft = useDraft(project, file);
+  const [asText, setAsText] = useState(file.errors.length > 0);
+  const config = readConfig(draft.text);
+  const showText = asText || !config;
+  return (
+    <>
+      <div className="row between">
+        <div className="stack" style={{ gap: 4 }}><h1>{name} configuration</h1><p className="quiet mono">{path}</p></div>
+        <div className="row">
+          <button type="button" className="secondary" disabled={!config} onClick={() => setAsText(!showText)}>{showText ? 'Edit as form' : 'Edit as text'}</button>
+          <button type="button" disabled={!draft.dirty} onClick={() => draft.save()}>Save</button>
+        </div>
+      </div>
+      {draft.notice}
+      <ErrorList errors={draft.errors} />
+      {showText
+        ? <Field label="runner.yaml"><textarea className="mono" rows={28} spellCheck={false} value={draft.text} onChange={(e) => draft.change(e.target.value)} style={{ padding: 12 }} /></Field>
+        : <Form config={config} draft={draft} />}
+      <details><summary>Add another project</summary><div style={{ paddingTop: 16 }}><AddProject /></div></details>
+    </>
+  );
+}
+
+const ENVIRONMENT = [['start', 'Start command'], ['stop', 'Stop command'], ['ready', 'Readiness check'], ['timeout', 'Wait at most'], ['url', 'Address']] as const;
+
+function Form({ config, draft }: { config: ProjectConfig; draft: Draft }) {
+  const [adding, setAdding] = useState<'repository' | 'environment' | null>(null);
+  const [environment, setEnvironment] = useState('');
+  const wrong = (field: string) => draft.errors.some((e) => e.field === field);
+  return (
+    <>
+      <section className="stack">
+        <h2>Repositories</h2>
+        {Object.keys(config.repos).length === 0 ? <p>No repositories yet. Add the first one.</p> : (
+          <Table label="Repositories" head={['Name', 'Address', 'Default branch', 'Folders']}>
+            {Object.entries(config.repos).map(([key, repo]) => {
+              const folders = Object.values(config.folders).filter((f) => f.repo === key);
+              return (
+                <tr key={key}>
+                  <th scope="row">{key}</th><td className="mono">{repo.url}</td>
+                  <td><input className="mono" aria-label={`Default branch of ${key}`} aria-invalid={wrong(`repos.${key}.branch`)} value={repo.branch ?? ''} onChange={(e) => draft.change(setIn(draft.text, ['repos', key, 'branch'], e.target.value))} /></td>
+                  <td><Link to={`/configuration/folders/${encodeURIComponent(key)}`}>{folders.length === 0 ? 'Set up folders' : folders.map((f) => f.path).join(', ')}</Link></td>
+                </tr>
+              );
+            })}
+          </Table>
+        )}
+        <div><button type="button" className="secondary" onClick={() => setAdding('repository')}>Add repository</button></div>
+        {draft.dirty && <p className="quiet">Save before you set up folders: the folder page works with the saved file.</p>}
+      </section>
+      <section className="stack">
+        <h2>Environments</h2>
+        <p className="quiet">Where the tests find the application: started on this computer, or already running at an address.</p>
+        <div className="columns">
+          {Object.entries(config.environments).map(([key, env]) => (
+            <div key={key} className="side card stack">
+              <h2>{key}</h2>
+              {ENVIRONMENT.map(([field, title]) => (
+                <Field key={field} label={title}>
+                  <input className="mono" aria-label={`${title} of ${key}`} aria-invalid={wrong(`environments.${key}.${field}`)} value={String(env[field] ?? '')}
+                    onChange={(e) => draft.change(setIn(draft.text, ['environments', key, field], e.target.value))} />
+                </Field>
+              ))}
+              <label className="check"><input type="checkbox" checked={env.confirm === true} onChange={(e) => draft.change(setIn(draft.text, ['environments', key, 'confirm'], e.target.checked))} />Ask before every run</label>
+            </div>
+          ))}
+        </div>
+        <div><button type="button" className="secondary" onClick={() => setAdding('environment')}>Add environment</button></div>
+      </section>
+      {adding === 'repository' && <AddRepository taken={Object.keys(config.repos)} onClose={() => setAdding(null)}
+        onAdd={(key, repo) => { draft.change(setIn(draft.text, ['repos', key], repo)); setAdding(null); }} />}
+      {adding === 'environment' && (
+        <Dialog title="Add environment" onClose={() => setAdding(null)} actions={
+          <button type="button" disabled={!environment.trim() || environment.trim() in config.environments}
+            onClick={() => { draft.change(setIn(draft.text, ['environments', environment.trim()], {})); setEnvironment(''); setAdding(null); }}>Add</button>}>
+          <Field label="Name"><input value={environment} onChange={(e) => setEnvironment(e.target.value)} placeholder="local" /></Field>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+const nameFrom = (url: string) => url.replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).at(-1) ?? '';
+
+function AddRepository({ taken, onAdd, onClose }: { taken: string[]; onAdd: (key: string, repo: { url: string; branch: string }) => void; onClose: () => void }) {
+  const [url, setUrl] = useState('');
+  const [typed, setTyped] = useState<string | null>(null);
+  const [branch, setBranch] = useState('');
+  const name = (typed ?? nameFrom(url)).trim();
+  const used = taken.includes(name);
+  return (
+    <Dialog title="Add repository" onClose={onClose} actions={
+      <button type="button" disabled={!url.trim() || !name || !branch.trim() || used} onClick={() => onAdd(name, { url: url.trim(), branch: branch.trim() })}>Add</button>}>
+      <Field label="Address"><input className="mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="git@github.com:team/app.git" /></Field>
+      <Field label="Name"><input value={typed ?? nameFrom(url)} onChange={(e) => setTyped(e.target.value)} /></Field>
+      {used && <p className="error">This name is already used.</p>}
+      <Field label="Default branch"><input className="mono" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" /></Field>
+    </Dialog>
+  );
+}

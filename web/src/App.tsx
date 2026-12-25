@@ -2,13 +2,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { NavLink, Route, Routes } from 'react-router';
 import { ApiError } from './api/client';
+import { Configuration } from './pages/Configuration/Configuration';
 import { CurrentRun } from './pages/CurrentRun/CurrentRun';
 import { RunPage } from './pages/CurrentRun/RunPage';
+import { Folders } from './pages/Folders/Folders';
 import { History } from './pages/History/History';
 import { NewRun } from './pages/NewRun/NewRun';
 import { ProjectProvider, useProject } from './project/ProjectContext';
 
-const TABS = [['/', 'New run'], ['/current', 'Current run'], ['/history', 'History']] as const;
+const TABS = [['/', 'New run'], ['/current', 'Current run'], ['/history', 'History'], ['/configuration', 'Configuration']] as const;
 
 function Header() {
   const { projects, project, choose } = useProject();
@@ -35,6 +37,8 @@ function Pages() {
         <Route path="/current" element={<CurrentRun />} />
         <Route path="/runs/:id" element={<RunPage />} />
         <Route path="/history" element={<History />} />
+        <Route path="/configuration" element={<Configuration />} />
+        <Route path="/configuration/folders/:repo" element={<Folders />} />
         <Route path="*" element={<h1>Page not found</h1>} />
       </Routes>
     </main>
