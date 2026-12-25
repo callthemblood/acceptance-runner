@@ -63,6 +63,7 @@ export const api = {
   installAppium: () => request<void>('POST', '/mobile/install', {}),
   lookAt: (url: string, branch?: string) => request<FoundRepository>('POST', '/setup/repository', { url, ...(branch ? { branch } : {}) }),
   createProject: (name: string, text: string) => request<Project>('POST', '/setup/project', { name, text }),
+  removeProject: (project: number) => request<void>('POST', `/projects/${project}/remove`, {}),
   openTrace: (id: number, path: string) => request<void>('POST', `/runs/${id}/trace`, { path }),
   tests: (project: number, folder?: string) => request<TestsHistory>('GET', `/projects/${project}/tests${query({ tests: folder })}`),
   presets: (project: number) => request<PresetInfo[]>('GET', `/projects/${project}/presets`),

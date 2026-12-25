@@ -83,7 +83,7 @@ class RoutesTest : ApiTest() {
         assertEquals("""[{"path":"web","kind":"Angular","reason":"Has angular.json","use":"APP","config":{}}]""", post("/projects/1/repos/mono/scan", """{ "branch": "main" }""").text)
         repo.commit("pw/playwright.config.ts" to "webServer")
         val found = post("/projects/1/repos/mono/scan", """{ "branch": "main" }""").list
-        assertEquals("""{"framework":"playwright","install":"npm ci","run":"npx playwright test"}""", found.first().getValue("config").toString())
+        assertEquals("""{"framework":"playwright","install":"npm install","run":"npx playwright test"}""", found.first().getValue("config").toString())
         assertEquals("""{"start":"by-tests"}""", found.last().getValue("config").toString())
         assertEquals(404, get("/projects/1/repos/none/branches").status)
         val missing = post("/projects/1/repos/mono/scan", """{ "branch": "none" }""")
@@ -216,6 +216,14 @@ class RoutesTest : ApiTest() {
         assertEquals(422, post("/setup/project", """{ "name": "x", "text": "project: [" }""").status)
         val checks = get("/projects/1/check").list.associate { it.getValue("name").jsonPrimitive.content to it.getValue("status").jsonPrimitive.content }
         assertEquals("OK", checks["Repository mono"]); assertEquals("OK", checks["Folder e2e"]); assertEquals("WARN", checks["Repeating single tests"])
+    }
+
+    @Test fun `a removed project leaves the list and comes back with its runs`() = api {
+        val run = finishedRun()
+        assertEquals(204, post("/projects/1/remove").status)
+        assertEquals("[]", get("/projects").text)
+        assertEquals("1", addProject().string("id"))
+        assertEquals("$run", get("/runs?project=1").list.single().getValue("id").jsonPrimitive.content)
     }
 
     @Test fun `changes since the last green run and the report as a file`() = api {

@@ -36,3 +36,14 @@ test('a test can be marked before it fails, and filters find it', async () => {
   await user.click(screen.getByRole('button', { name: 'Save mark' }));
   await waitFor(() => expect(parse((sent[0]?.body as { text: string }).text).flaky_tests).toEqual([{ test: 'CartTest.opens', note: 'slow' }, { test: 'CartTest.fresh' }]));
 });
+
+test('chosen tests go to a new run', async () => {
+  const sent = fakeApi({}, history);
+  const user = openApp('/tests');
+  await user.click(await screen.findByRole('checkbox', { name: 'Choose CartTest.adds' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Choose CartTest.opens' }));
+  await user.click(screen.getByRole('button', { name: 'Run 2 tests' }));
+  expect(await screen.findByLabelText('What to run')).toHaveDisplayValue('The 2 chosen tests');
+  await user.click(screen.getByRole('button', { name: 'Start run' }));
+  await waitFor(() => expect(sent.find((s) => s.path === '/api/runs')?.body).toMatchObject({ selection: { type: 'names', names: ['CartTest.adds', 'CartTest.opens'] } }));
+});

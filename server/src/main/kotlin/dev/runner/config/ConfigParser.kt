@@ -50,7 +50,7 @@ private fun Section.project(): ProjectConfig {
 }
 
 private fun Section.repoUrl(): String = required("url").also {
-    if (it.startsWith("-") || it.any { c -> c.isWhitespace() || c.isISOControl() }) error("url", "Repository address is not valid.")
+    if (it.startsWith("-") || it.any { c -> c.isISOControl() || (c.isWhitespace() && !(c == ' ' && it.startsWith("/"))) }) error("url", "Repository address is not valid.")
 }
 
 private fun Section.branch(): String = required("branch").also {

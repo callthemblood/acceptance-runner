@@ -11,8 +11,10 @@ import { useStartRun } from '../../run/useStartRun';
 import { BugReportDialog } from './BugReportDialog';
 import { Changes } from './Changes';
 import { Failures } from './Failures';
+import { LastLines } from './LastLines';
 import { Log } from './Log';
 import { ConfigTiles, PageTiles, ResultTiles, SlowLists, SpeedTiles, useStats } from './Report';
+import { Rounds } from './Rounds';
 import { ShareDialog } from './ShareDialog';
 import { useRunEvents } from './useRunEvents';
 
@@ -58,7 +60,7 @@ function Details({ run }: { run: Run }) {
         </div>
         {!active && (
           <div className="row">
-            {failed > 0 && <button type="button" disabled={again.pending} onClick={() => again.start((confirmed) => api.repeat(run.id, { failed: true }, confirmed))}>Repeat {failed} failed</button>}
+            {failed > 0 && run.times === 1 && <button type="button" disabled={again.pending} onClick={() => again.start((confirmed) => api.repeat(run.id, { failed: true }, confirmed))}>Repeat {failed} failed</button>}
             <button type="button" className="secondary" disabled={again.pending} onClick={() => again.start((confirmed) => api.repeat(run.id, {}, confirmed))}>Repeat run</button>
             {failed > 0 && <button type="button" className="secondary" onClick={() => setDialog('bug')}>Bug report</button>}
             {run.counts && <button type="button" className="secondary" onClick={() => setDialog('share')}>Share</button>}
@@ -78,8 +80,14 @@ function Details({ run }: { run: Run }) {
       </ol>
       {again.notice}{again.dialog}
       {!active && (
-        <div className="tabs" role="tablist" aria-label="Report">
-          {([['overview', 'Overview'], ...(stats ? [['performance', 'Performance'] as const] : []), ['log', 'Log']] as const).map(([key, name]) => <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>{name}</button>)}
+        <div className="tabs" role="tablist" aria-label="Report" onKeyDown={(e) => {
+          const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+          if (step === 0) return;
+          const all = [...e.currentTarget.querySelectorAll('button')];
+          const next = all[(all.indexOf(document.activeElement as HTMLButtonElement) + step + all.length) % all.length]!;
+          next.focus(); next.click();
+        }}>
+          {([['overview', 'Overview'], ...(stats ? [['performance', 'Performance'] as const] : []), ['log', 'Log']] as const).map(([key, name]) => <button key={key} type="button" role="tab" tabIndex={tab === key ? 0 : -1} aria-selected={tab === key} onClick={() => setTab(key)}>{name}</button>)}
         </div>
       )}
       {active && progress && <Live progress={progress} />}
@@ -87,6 +95,8 @@ function Details({ run }: { run: Run }) {
         <div className="report-groups">
           <ConfigTiles run={run} stats={stats} />
           {run.counts && <ResultTiles run={run} counts={run.counts} stats={stats} />}
+          {run.status === 'ERROR' && !run.counts && <LastLines run={run} onLog={() => setTab('log')} />}
+          {run.times > 1 && results && results.length > 0 && <Rounds run={run} results={results} />}
           {results && <Failures run={run} results={results} />}
           {(run.counts?.new ?? 0) > 0 && run.times === 1 && <Changes run={run} />}
         </div>

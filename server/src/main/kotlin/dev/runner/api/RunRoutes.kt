@@ -17,6 +17,7 @@ import dev.runner.run.isBelow
 import dev.runner.run.relabel
 import dev.runner.run.shareReport
 import dev.runner.store.RunFilter
+import dev.runner.tests.Selection
 import dev.runner.tests.TestStatus
 import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
@@ -89,7 +90,8 @@ fun Route.runRoutes(app: App) {
     }
     get("/runs/{id}/stats") {
         val run = run(app)
-        val previous = app.runs.lastComplete(run)?.let { it to app.runs.results(it.id) }
+        // Chosen tests cannot be compared with a run of all of them.
+        val previous = run.takeIf { it.selection is Selection.All }?.let(app.runs::lastComplete)?.let { it to app.runs.results(it.id) }
         call.respond(StatsMessage(RunStats.of(run, app.runs.results(run.id), app.runs.evidence(run.id), previous)))
     }
     get("/runs/{id}/bug-report") {

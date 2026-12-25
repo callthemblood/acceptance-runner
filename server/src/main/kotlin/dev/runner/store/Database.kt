@@ -63,5 +63,5 @@ class Database(file: Path) : AutoCloseable {
         }
     }
 
-    private companion object { val MIGRATIONS = listOf("001_init.sql", "002_reports.sql", "003_targets.sql") }
+    private companion object { val MIGRATIONS = listOf("001_init.sql", "002_reports.sql", "003_targets.sql", "004_removed_projects.sql") }
 }

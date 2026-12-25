@@ -98,14 +98,14 @@ export interface BugReport { run: number; facts: Fact[]; failures: FailureReport
 
 export interface Commit { sha: string; author: string; at: string; title: string }
 /** What changed in the code since the last run where everything passed. */
-export interface Changes { since: number | null; sinceAt: string | null; folders: { folder: string; app: boolean; commits: Commit[]; more: boolean; web: string | null }[] }
+export interface Changes { since: number | null; sinceAt: string | null; folders: { folder: string; app: boolean; commits: Commit[]; more: boolean; web: string | null; state: 'SAME' | 'CHANGED' | 'OUTSIDE' | 'UNKNOWN' }[] }
 
 export interface Device { name: string; id: string; platform: string; kind: 'phone' | 'emulator' | 'simulator' | 'name'; ready: boolean; note: string | null }
 export interface Targets { kind: 'device' | 'project' | 'name'; options: Device[] }
 export type CheckStatus = 'OK' | 'WARN' | 'FAIL';
 export interface Check { group: string; name: string; status: CheckStatus; text: string; fix: string | null; action: string | null }
 /** A repository that is not part of a project yet. */
-export interface FoundRepository { url: string; name: string; branch: string; branches: string[]; folders: FolderSuggestion[]; files: string[] }
+export interface FoundRepository { url: string; name: string; branch: string; branches: string[]; folders: FolderSuggestion[]; compose: Record<string, number | null>; startedByTests: boolean }
 
 export interface HistoryOutcome { status: TestStatus; label: FailureLabel | null; seconds: number }
 export interface TestHistory { name: string; outcomes: (HistoryOutcome | null)[]; passRate: number | null; averageSeconds: number | null; lastCause: string | null }

@@ -16,12 +16,12 @@ export const foldersOf = (repos: FoundRepository[]): SetupFolder[] => repos.flat
 export function suggestStart(repos: FoundRepository[], folders: SetupFolder[]): Start {
   const start: Start = { kind: 'address', command: '', stop: '', ready: 'http://localhost:8080', url: 'https://', confirm: true };
   const mobile = folders.some((f) => f.use === 'tests' && f.fields.framework === 'appium');
-  if (mobile || repos.some((r) => r.folders.some((f) => f.config?.start === 'by-tests'))) return { ...start, kind: 'by-tests' };
+  if (mobile || repos.some((r) => r.startedByTests)) return { ...start, kind: 'by-tests' };
   for (const r of repos) {
-    const compose = r.files.find((f) => /(^|\/)(docker-)?compose\.ya?ml$/.test(f));
+    const [compose, port] = Object.entries(r.compose)[0] ?? [];
     if (compose) {
       const folder = compose.includes('/') ? `${r.name}/${compose.slice(0, compose.lastIndexOf('/'))}` : r.name;
-      return { ...start, kind: 'command', command: `cd ${folder} && docker compose up -d --build`, stop: `cd ${folder} && docker compose down -v` };
+      return { ...start, kind: 'command', command: `cd ${folder} && docker compose up -d --build`, stop: `cd ${folder} && docker compose down -v`, ...(port ? { ready: `http://localhost:${port}` } : {}) };
     }
   }
   return folders.some((f) => f.use === 'app') ? { ...start, kind: 'command' } : start;
@@ -32,7 +32,7 @@ export function writeProject(name: string, repos: FoundRepository[], folders: Se
   const used = folders.filter((f) => f.use !== 'skip');
   const keys = new Set<string>();
   const key = (f: SetupFolder) => {
-    const base = (f.path === '/' ? f.repo : f.path.split('/').at(-1)!).replace(/[^A-Za-z0-9._-]/g, '-');
+    const base = (f.path.split('/').filter(Boolean).at(-1) ?? f.repo).replace(/[^A-Za-z0-9._-]/g, '-');
     let next = base;
     for (let n = 2; keys.has(next); n++) next = `${base}-${n}`;
     keys.add(next);
@@ -44,7 +44,7 @@ export function writeProject(name: string, repos: FoundRepository[], folders: Se
   return stringify({
     project: name,
     repos: Object.fromEntries(repos.filter((r) => used.some((f) => f.repo === r.name)).map((r) => [r.name, { url: r.url, branch: r.branch }])),
-    folders: Object.fromEntries(used.map((f) => [key(f), { repo: f.repo, path: f.path, use: f.use, ...(f.use === 'app' && start.kind === 'by-tests' ? { start: 'by-tests' } : {}), ...(f.use === 'tests' && f.fields.framework === 'playwright' ? { trace: 'on' } : {}), ...filled(f.fields) }])),
+    folders: Object.fromEntries(used.map((f) => [key(f), { repo: f.repo, path: f.path.replace(/^\/+|\/+$/g, '') || '/', use: f.use, ...(f.use === 'app' && start.kind === 'by-tests' ? { start: 'by-tests' } : {}), ...(f.use === 'tests' && f.fields.framework === 'playwright' ? { trace: 'on' } : {}), ...filled(f.fields) }])),
     ...(environments ? { environments } : {}),
   }, { lineWidth: 0 });
 }

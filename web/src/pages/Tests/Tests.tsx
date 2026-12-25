@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { api } from '../../api/client';
 import type { TestHistory } from '../../api/types';
 import { MarkSelect } from '../../components/MarkSelect';
@@ -23,6 +23,8 @@ export function Tests() {
   const [folder, setFolder] = useState('');
   const [show, setShow] = useState<Show>('all');
   const [search, setSearch] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
+  const navigate = useNavigate();
   const { data, error } = useQuery({ queryKey: ['tests', project.id, folder], queryFn: () => api.tests(project.id, folder || undefined) });
   const { data: chance } = useQuery({ queryKey: ['flaky', project.id], queryFn: () => api.flaky(project.id) });
   const again = useStartRun(project.id);
@@ -58,6 +60,7 @@ export function Tests() {
       <div className="row filters">
         <Field label="Search"><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="CartTest" /></Field>
         <Select label="Show" value={show} onChange={(v) => setShow(v as Show)} options={[{ value: 'all', label: 'All tests' }, { value: 'failing', label: 'Failed last time' }, { value: 'flaky', label: 'Flaky' }, { value: 'marked', label: 'Marked' }, { value: 'old', label: 'Marks to remove' }, { value: 'never', label: 'Never ran' }]} />
+        {picked.length > 0 && <><button type="button" onClick={() => navigate('/', { state: { picked } })}>Run {picked.length} {picked.length === 1 ? 'test' : 'tests'}</button><button type="button" className="secondary" onClick={() => setPicked([])}>Clear</button></>}
         {folders.length > 1 && <Select label="Tests folder" value={folder} onChange={setFolder} options={[{ value: '', label: 'All folders' }, ...folders]} />}
       </div>
       {data.tests.length === 0 ? <p>No test has run yet. <Link to="/">Start a run</Link> or scan the code in <Link to="/coverage">Coverage</Link>.</p>
@@ -67,7 +70,7 @@ export function Tests() {
           <Table label="Tests" head={['Test', 'Last runs, newest on the right', 'Pass rate', 'Average', 'Mark', 'Stability']}>
             {found.slice(0, SHOWN).map((t) => (
               <tr key={t.name}>
-                <th scope="row" className="mono">{t.name}{unstable.has(t.name) && kind(t) === 'auto' && <> <Chip tone="known">Looks flaky</Chip></>}</th>
+                <th scope="row" className="mono"><label className="pick"><input type="checkbox" aria-label={`Choose ${t.name}`} checked={picked.includes(t.name)} onChange={(e) => setPicked(e.target.checked ? [...picked, t.name] : picked.filter((n) => n !== t.name))} /><span>{t.name}{unstable.has(t.name) && kind(t) === 'auto' && <> <Chip tone="known">Looks flaky</Chip></>}</span></label></th>
                 <td><span className="squares">{order.map((i) => {
                   const run = data.runs[i]!;
                   return <Square key={run.id} sign={signOf(t.outcomes[i])} title={`Run ${run.id}, ${when(run.createdAt)}${run.branch ? `, ${run.branch}` : ''}`} to={`/runs/${run.id}`} />;

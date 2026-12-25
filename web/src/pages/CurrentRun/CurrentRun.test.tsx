@@ -219,7 +219,7 @@ test('stability is checked with many repeats', async () => {
 });
 
 test('commits since the last green run, with links', async () => {
-  fakeApi(failed, http.get('/api/runs/7/changes', () => HttpResponse.json({ since: 5, sinceAt: null, folders: [{ folder: 'web', app: true, more: false, web: 'https://github.com/a/b/commit/', commits: [{ sha: 'abcdef1234', author: 'Ann', at: '2026-12-24T10:00:00Z', title: 'Change the price' }] }] })));
+  fakeApi(failed, http.get('/api/runs/7/changes', () => HttpResponse.json({ since: 5, sinceAt: null, folders: [{ folder: 'web', app: true, more: false, state: 'CHANGED', web: 'https://github.com/a/b/commit/', commits: [{ sha: 'abcdef1234', author: 'Ann', at: '2026-12-24T10:00:00Z', title: 'Change the price' }] }] })));
   openApp('/runs/7');
   expect(await screen.findByRole('row', { name: /Change the price/ })).toHaveTextContent('application');
   expect(screen.getByRole('link', { name: 'abcdef12' })).toHaveAttribute('href', 'https://github.com/a/b/commit/abcdef1234');
@@ -229,4 +229,21 @@ test('the summary for a chat', () => {
   const text = summary('Shop', run({ status: 'FAILED', reason: '2 new failures.', target: 'Pixel 8', counts: { passed: 8, new: 2, known: 1, flaky: 0, skipped: 0 } }), [
     result({ name: 'A.a', status: 'FAILED', label: 'NEW', cause: 'Timeout 5 s' }), result({ name: 'A.b', status: 'FAILED', label: 'NEW', cause: 'Timeout 6 s' }), result({ name: 'A.k', status: 'FAILED', label: 'KNOWN', cause: 'Old' })]);
   expect(text.split('\n')).toEqual(['Shop, run 7: failed. 2 new failures.', '8 of 11 passed · 1 known or flaky · 31 min', 'api: develop (a1b2c3d), e2e: main (f6e5d4c) · local · Pixel 8', '✕ A.a and 1 more: Timeout 5 s']);
+});
+
+test('a check of stability shows its rounds, and marks the test itself', async () => {
+  const round = (n: number, status: 'PASSED' | 'FAILED') => result({ name: n === 1 ? 'A.x' : `A.x #${n}`, status, label: status === 'FAILED' ? 'FLAKY' : null, cause: status === 'FAILED' ? 'Boom' : null });
+  const sent = fakeApi({ runs: [run({ status: 'FAILED', times: 3, chosenTests: 1, reason: 'Flaky: failed 1 of 3 times on the same commits.', counts: { passed: 2, new: 0, known: 0, flaky: 1, skipped: 0 } })], results: { 7: [round(1, 'PASSED'), round(2, 'FAILED'), round(3, 'PASSED')] } });
+  const user = openApp('/runs/7');
+  expect(within(await screen.findByRole('table', { name: 'Rounds' })).getAllByRole('row')[1]).toHaveTextContent('2 of 3');
+  await user.click(screen.getByRole('button', { name: 'A.x #2' }));
+  await user.selectOptions(screen.getByLabelText('Mark A.x as'), 'Flaky');
+  await user.click(screen.getByRole('button', { name: 'Save mark' }));
+  await waitFor(() => expect((sent.find((s) => s.method === 'PUT')?.body as { text: string }).text).toContain('test: A.x\n    note: "Flaky: failed 1 of 3 times on the same commits."'));
+});
+
+test('a run that broke shows the end of its log', async () => {
+  fakeApi({ runs: [run({ status: 'ERROR', counts: null, reason: 'The test command ended with code 1, but no test failed.' })] }, http.get('/api/runs/7/log', () => HttpResponse.json({ from: 0, lines: ['sh: vite: not found'] })));
+  openApp('/runs/7');
+  expect(await screen.findByText('sh: vite: not found')).toBeVisible();
 });

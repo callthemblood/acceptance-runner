@@ -5,7 +5,7 @@ import { useConfig } from '../project/ProjectContext';
 import { Dialog, Field, Problem } from './ui';
 
 /** Says beforehand what a failure of this test means. The mark goes to runner.yaml. */
-export function MarkSelect({ test, cause, onSaved }: { test: string; cause?: string | null; onSaved?: () => void }) {
+export function MarkSelect({ test, cause, note: suggested, onSaved }: { test: string; cause?: string | null; /** Why, when the page already knows. */ note?: string; onSaved?: () => void }) {
   const { config } = useConfig();
   const edit = useConfigEdit();
   const [asking, setAsking] = useState<Exclude<MarkKind, 'auto'> | null>(null);
@@ -18,7 +18,7 @@ export function MarkSelect({ test, cause, onSaved }: { test: string; cause?: str
       <select aria-label={`Mark ${test} as`} className={kind} value={kind} disabled={edit.isPending || !config} title={[mark?.cause, mark?.note].filter(Boolean).join(' · ') || undefined}
         onChange={(e) => {
           const next = e.target.value as MarkKind;
-          if (next === 'auto') save('auto'); else { setOnly(next === 'known' ? (cause ?? '') : ''); setNote(mark?.note ?? ''); setAsking(next); }
+          if (next === 'auto') save('auto'); else { setOnly(next === 'known' ? (cause ?? '') : ''); setNote(mark?.note ?? suggested ?? ''); setAsking(next); }
         }}>
         <option value="auto">Not marked</option><option value="flaky">Flaky</option><option value="known">Known failure</option>
       </select>

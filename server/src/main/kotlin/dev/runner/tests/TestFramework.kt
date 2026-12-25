@@ -27,10 +27,16 @@ fun frameworkOf(id: String): TestFramework = when (id) {
     else -> error("Unknown framework $id")
 }
 
+/** `[Pixel 7] › a.spec.ts › pays` without its Playwright project. */
+fun String.withoutProject() = replace(Regex("""^\[[^]]*] › """), "")
+
 /** The report numbers equal names: `A.x #2`. */
 fun String.withoutNumber() = replace(Regex(" #\\d+$"), "")
 
 private fun quoted(text: String) = "'" + text.replace("'", "'\\''") + "'"
+
+/** Commands of Maven, whose reports are in another place than those of Gradle. */
+val MAVEN = Regex("(^|[\\s/])mvnw?(\\s|$)")
 
 private object Selenium : TestFramework {
     /** An option in front, then the word with the filter: `--tests {filter}` or `-Dtest={filter}`. */
@@ -45,7 +51,7 @@ private object Selenium : TestFramework {
                 FILTER.replace(run) { filter(it, selection.names) }
             }
         }
-        return TestCommand(command, emptyMap(), folder.results ?: "build/test-results/**/*.xml")
+        return TestCommand(command, emptyMap(), folder.results ?: if (MAVEN.containsMatchIn(run)) "target/surefire-reports/*.xml" else "build/test-results/**/*.xml")
     }
 
     private fun MatchResult.isAlone() = groupValues[2].trim('"', '\'').isEmpty() && groupValues[3].trim('"', '\'').isEmpty()
@@ -84,15 +90,14 @@ private object Playwright : TestFramework {
             if (folder.traceAlways) append(" --trace=on")
             if (target != null) append(" --project=").append(quoted(target))
             if (selection is Selection.Names && selection.times > 1) append(" --repeat-each=${selection.times} --retries=0")
-            if (selection is Selection.Names) append(" --grep ").append(quoted(selection.names.map(::pattern).distinct().joinToString("|")))
+            if (selection is Selection.Names) append(" --grep ").append(quoted("(^| )(" + selection.names.map(::pattern).distinct().joinToString("|") + ")(?= @|$)"))
         }
         return TestCommand(command, mapOf("PLAYWRIGHT_JUNIT_OUTPUT_FILE" to report), report, defaults = mapOf("CI" to "1"))
     }
 
-    /** Playwright matches the titles joined with spaces, without the marks used in a report. */
+    /** Playwright matches project, file and titles joined with spaces. All of them are given, so that `adds` does not find `adds twice`. */
     private fun pattern(name: String): String {
-        val parts = name.withoutNumber().split(SEPARATOR).let { if (PROJECT.matches(it.first())) it.drop(1) else it }
-        val titles = if (parts.size > 1) parts.drop(1) else parts
-        return titles.joinToString(" ").replace(Regex("""[\\^$.*+?()\[\]{}|/]""")) { "\\" + it.value }
+        val parts = name.withoutNumber().split(SEPARATOR).let { if (PROJECT.matches(it.first())) listOf(it.first().removeSurrounding("[", "]")) + it.drop(1) else it }
+        return parts.joinToString(" ").replace(Regex("""[\\^$.*+?()\[\]{}|/]""")) { "\\" + it.value }
     }
 }

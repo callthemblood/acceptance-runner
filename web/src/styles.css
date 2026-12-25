@@ -21,6 +21,7 @@ ul.plain, ol.plain { list-style: none; padding: 0; }
 .top nav { display: flex; flex-wrap: wrap; gap: 0 24px; flex: 1; }
 .top nav a { padding: 14px 2px; color: var(--quiet); text-decoration: none; font-weight: 500; border-bottom: 3px solid transparent; }
 .top nav a[aria-current] { color: var(--strong); border-color: var(--accent); }
+.top select { max-width: 220px; }
 .top .help { color: var(--quiet); text-decoration: none; font-weight: 500; } .top .help[aria-current] { color: var(--strong); }
 .brand { font-size: 18px; color: var(--strong); }
 main { padding: 32px; display: flex; flex-direction: column; gap: 28px; width: 100%; max-width: 1440px; margin: 0 auto; }
@@ -141,6 +142,7 @@ input:is([type=radio]) { width: 18px !important; height: 18px; min-height: 0 !im
 .columns-chart span { display: block; width: 100%; border-radius: 4px 4px 0 0; background: #3f8286; } .columns-chart a:last-child span, .columns-chart a:hover span, .columns-chart a:focus-visible span { background: var(--link); }
 
 .filters { align-items: flex-end; } .filters .field { flex: 0 1 260px; }
+.pick { display: flex; gap: 12px; align-items: center; min-height: 34px; } .pick input { width: 18px; height: 18px; }
 .mark select { width: auto; min-height: 34px; padding-left: 10px; font-size: 14px; } .mark select.flaky, .mark select.known { border-color: #d59a55; color: var(--known); }
 dialog.wide { width: min(920px, 94vw); max-width: none; }
 .report { max-height: 58vh; overflow: auto; background: var(--well); border: 1px solid var(--line); border-radius: 6px; padding: 18px 22px; }

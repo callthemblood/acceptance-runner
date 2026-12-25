@@ -62,6 +62,7 @@ private val SELENIUM = Regex("selenium", RegexOption.IGNORE_CASE)
 /** Appium's client for Java and Kotlin. */
 private val APPIUM = Regex("io\\.appium|java-client", RegexOption.IGNORE_CASE)
 private val ANDROID = Regex("com\\.android\\.application|android\\.application")
+private val LOCKS = mapOf("pnpm-lock.yaml" to "pnpm install --frozen-lockfile", "yarn.lock" to "yarn install --frozen-lockfile", "package-lock.json" to "npm ci")
 private val PLAYWRIGHT = Regex("""playwright\.config\.(ts|js|mts|mjs|cts|cjs)""")
 
 private class Scan(private val root: Path, private val repo: String, files: List<String>) {
@@ -79,9 +80,9 @@ private class Scan(private val root: Path, private val repo: String, files: List
             parts.map { FolderSuggestion(it, "Flutter ${it.substringAfterLast('/')}", "Part of the Flutter application", SuggestedUse.PART, null) } +
             features.map { FolderSuggestion(it, "Features", "Each subfolder looks like a page", SuggestedUse.PAGES, null) }
 
-        val startedByTests = found.any { it.kind == "Playwright" && playwrightConfig(it.path).contains("webServer") }
+        val webServer = found.filter { it.kind == "Playwright" }.firstNotNullOfOrNull { playwrightConfig(it.path).takeIf { text -> "webServer" in text } }?.substringAfter("webServer")?.take(600)
         return found
-            .map { if (startedByTests && it.use == SuggestedUse.APP) it.copy(config = it.config?.copy(start = StartMode.BY_TESTS)) else it }
+            .map { if (webServer != null && it.use == SuggestedUse.APP) it.copy(config = it.config?.copy(start = StartMode.BY_TESTS, build = it.config.build ?: prepare(it.path, webServer))) else it }
             .sortedWith(compareBy({ it.path != ROOT }, { it.path }))
     }
 
@@ -121,10 +122,23 @@ private class Scan(private val root: Path, private val repo: String, files: List
         FolderConfig(repo, folder, FolderUse.TESTS, framework = kind.lowercase(), install = install, run = run, results = results),
     )
 
-    private fun install(folder: String) = when {
-        has(folder, "pnpm-lock.yaml") -> "pnpm install --frozen-lockfile"
-        has(folder, "yarn.lock") -> "yarn install --frozen-lockfile"
-        else -> "npm ci"
+    /** With the lock file of the folder or the nearest one above, as in a workspace. */
+    private fun install(folder: String): String {
+        val above = generateSequence(folder) { if (it == ROOT) null else parent(it) }.toList()
+        val at = above.indexOfFirst { f -> LOCKS.keys.any { has(f, it) } }
+        if (at < 0) return if (above.indexOfFirst { has(it, "package.json") }.let { it <= 0 }) "npm install" else "cd ${"../".repeat(above.indexOfFirst { has(it, "package.json") }).trimEnd('/')} && npm install"
+        val command = LOCKS.entries.first { has(above[at], it.key) }.value
+        return if (at == 0) command else "cd ${"../".repeat(at).trimEnd('/')} && $command"
+    }
+
+    /** What an application needs before the tests can start it: its packages, and a build unless a development server is used. */
+    private fun prepare(folder: String, webServer: String): String? {
+        if (!has(folder, "package.json")) return null
+        val scripts = Regex(""""scripts"\s*:\s*\{([^}]*)}""").find(read(folder, "package.json"))?.groupValues?.get(1).orEmpty()
+        val build = "\"build\"" in scripts && !Regex("\\bdev\\b|webpack serve|ng serve").containsMatchIn(webServer)
+        val run = if (has(folder, "pnpm-lock.yaml")) "pnpm build" else if (has(folder, "yarn.lock")) "yarn build" else "npm run build"
+        val install = install(folder)
+        return if (!build) install else (if (install.startsWith("cd ")) "($install)" else install) + " && $run"
     }
 
     /** The build tool's wrapper, seen from [folder]: its own or the nearest one above. */

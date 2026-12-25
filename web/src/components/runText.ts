@@ -8,6 +8,8 @@ export const STATUS: Record<RunStatus, [string, Tone]> = {
 export const LABEL: Record<FailureLabel, [string, Tone]> = { NEW: ['New', 'bad'], FLAKY: ['Flaky', 'known'], KNOWN: ['Known', 'known'] };
 export const STAGE: Record<Stage, string> = { BRANCHES: 'Branches', BUILD: 'Build', STARTUP: 'Startup', TESTS: 'Tests', REPORT: 'Report' };
 
+/** `CartTest.adds #3` is the third round of CartTest.adds. */
+export const withoutRound = (name: string) => name.replace(/ #\d+$/, '');
 export const isActive = (status: RunStatus) => status === 'QUEUED' || status === 'RUNNING';
 export const total = (c: Counts) => c.passed + c.new + c.known + c.flaky + c.skipped;
 

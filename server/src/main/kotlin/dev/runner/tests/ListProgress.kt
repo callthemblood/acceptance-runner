@@ -19,15 +19,21 @@ class ListProgress {
         private set
 
     /** What the lines say about each test, for when the report was never written. Names are as in the report. */
-    @Synchronized fun results(): List<TestResult> {
-        val tests = statuses.map { (line, status) ->
+    @Synchronized fun results(testDir: String = "", withProject: Boolean = false): List<TestResult> {
+        val tests = statuses.map { (key, status) ->
+            val line = key.substringBefore('\u0000')
             val parts = line.split(" › ")
             val project = parts.first().takeIf { it.startsWith("[") }
-            val (file, titles) = parts.drop(if (project == null) 0 else 1).let { it.first().replace(Regex(":\\d+:\\d+$"), "") to it.drop(1) }
-            project to TestResult((listOf(file) + titles).joinToString(" › "), status, seconds[line] ?: 0.0, cause = "The run ended before the report was written.".takeIf { status == TestStatus.FAILED })
+            val (file, titles) = parts.drop(if (project == null) 0 else 1).let { it.first().replace(Regex(":\\d+:\\d+$"), "") to it.drop(1) }.let { (file, titles) -> file.removePrefix(testDir) to titles }
+            project to TestResult((listOf(file) + titles).joinToString(" › "), status, seconds[key] ?: 0.0, cause = "The run ended before the report was written.".takeIf { status == TestStatus.FAILED })
         }
-        val repeated = tests.groupingBy { it.second.name }.eachCount().filterValues { it > 1 }.keys
-        return tests.map { (project, result) -> if (result.name in repeated && project != null) result.copy(name = "$project › ${result.name}") else result }
+        val named = withProject || tests.mapNotNull { it.first }.distinct().size > 1
+        val seen = mutableMapOf<String, Int>()
+        return tests.map { (project, result) ->
+            val name = if (named && project != null) "$project › ${result.name}" else result.name
+            val count = seen.merge(name, 1, Int::plus)!!
+            result.copy(name = if (count == 1) name else "$name #$count")
+        }
     }
 
     /** The counts so far, or null when [line] says nothing about them. */
@@ -36,7 +42,10 @@ class ListProgress {
         val start = RUNNING.find(line)
         if (start != null) total = start.groupValues[1].toInt()
         else {
-            val (mark, test, time, unit) = TEST.find(line)?.destructured ?: return null
+            val (mark, title, retry, time, unit) = TEST.find(line)?.destructured ?: return null
+            // A retry replaces the first try. The same test without that word is another round of it.
+            val before = if (title in statuses) generateSequence(2) { it + 1 }.map { "$title\u0000$it" }.takeWhile { it in statuses }.lastOrNull() ?: title else null
+            val test = if (before == null) title else if (retry.isNotEmpty()) before else "$title\u0000${(before.substringAfter('\u0000', "1").toInt()) + 1}"
             time.toDoubleOrNull()?.let { seconds[test] = when (unit) { "ms" -> it / 1000; "m" -> it * 60; else -> it } }
             statuses[test] = when (mark) { "✓", "ok" -> TestStatus.PASSED; "-" -> TestStatus.SKIPPED; else -> TestStatus.FAILED }
         }
@@ -46,6 +55,6 @@ class ListProgress {
     private companion object {
         val RUNNING = Regex("""^Running (\d+) tests? using""")
         val MISSED = Regex("""^\s+(\d+) did not run$""")
-        val TEST = Regex("""^\s*(✓|✘|ok|x|-)\s+\d+ (.+?)(?: \(retry #\d+\))?(?: \(([\d.]+)(ms|s|m)\))?$""")
+        val TEST = Regex("""^\s*(✓|✘|ok|x|-)\s+\d+ (.+?)( \(retry #\d+\))?(?: \(([\d.]+)(ms|s|m)\))?$""")
     }
 }

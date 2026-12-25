@@ -5,14 +5,14 @@ import { fakeApi } from '../../test/fakeApi';
 import { openApp } from '../../test/renderApp';
 
 const folder = (path: string, kind: string, use: string, config: object) => ({ path, kind, reason: 'x', use, config });
-const repository = (over: object) => ({ url: 'git@github.com:demo/app.git', name: 'app', branch: 'main', branches: ['main'], folders: [], files: [], ...over });
+const repository = (over: object) => ({ url: 'git@github.com:demo/app.git', name: 'app', branch: 'main', branches: ['main'], folders: [], compose: {}, startedByTests: false, ...over });
 
 test('from an address to a checked project', async () => {
   const projects = [{ id: 1, name: 'Old', configPath: '/a' }];
   const sent = fakeApi({}, http.get('/api/projects', () => HttpResponse.json(projects)),
     http.post('/api/setup/repository', async ({ request }) => HttpResponse.json(((await request.json()) as { url: string }).url.includes('tests')
       ? repository({ url: 'git@github.com:demo/tests.git', name: 'tests', folders: [folder('/', 'Selenium', 'TESTS', { framework: 'selenium', run: './gradlew test --tests {filter}' })] })
-      : repository({ folders: [folder('/', 'Angular', 'APP', {})], files: ['compose.yaml'] }))),
+      : repository({ folders: [folder('/', 'Angular', 'APP', {})], compose: { 'compose.yaml': 8180 } }))),
     http.post('/api/setup/project', () => { projects.push({ id: 2, name: 'Shop', configPath: '/b' }); return HttpResponse.json(projects[1], { status: 201 }); }),
     http.get('/api/projects/2/check', () => HttpResponse.json([{ group: 'This computer', name: 'docker', status: 'FAIL', text: 'It is not running.', fix: 'Open Docker Desktop.', action: null }])));
   const user = openApp('/new-project');
@@ -30,7 +30,7 @@ test('from an address to a checked project', async () => {
   expect(parse((sent.find((s) => s.path === '/api/setup/project')!.body as { text: string }).text)).toEqual({
     project: 'Shop', repos: { tests: { url: 'git@github.com:demo/tests.git', branch: 'main' }, app: { url: 'git@github.com:demo/app.git', branch: 'main' } },
     folders: { tests: { repo: 'tests', path: '/', use: 'tests', framework: 'selenium', run: './gradlew test --tests {filter}' }, app: { repo: 'app', path: '/', use: 'app' } },
-    environments: { local: { start: 'cd app && docker compose up -d --build', stop: 'cd app && docker compose down -v', ready: 'http://localhost:8080' } },
+    environments: { local: { start: 'cd app && docker compose up -d --build', stop: 'cd app && docker compose down -v', ready: 'http://localhost:8180' } },
   });
 });
 

@@ -21,7 +21,7 @@ export function ConfigTiles({ run, stats }: { run: Run; stats: RunStats | null |
       <h2>Configuration</h2>
       <Tiles label="Configuration">
         <Tile name="Tests" value={run.testsFolder} note={run.chosenTests === null ? 'All tests' : run.times > 1 ? `${run.chosenTests} chosen, ${run.times} times each` : `${run.chosenTests} chosen`} />
-        <Tile name="Environment" value={run.environment ?? 'By the tests'} note={run.environment === null ? 'They start the application' : undefined} />
+        <Tile name="Environment" value={run.environment ?? 'None'} note={run.environment === null ? 'The tests take care of it' : undefined} />
         <Branch name="Application branch" refs={app.length > 0 ? app : []} />
         <Branch name="Tests branch" refs={tests} />
         <Tile name="Tested on" value={run.target ?? (stats && stats.browsers.length > 0 ? stats.browsers.join(', ') : 'Not recorded')} note={stats ? [...(run.target ? stats.browsers : []), ...stats.platforms, ...stats.viewports].join(', ') : undefined} />
@@ -40,10 +40,10 @@ export function ResultTiles({ run, counts: c, stats }: { run: Run; counts: Count
       <h2>Results</h2>
       <Tiles label="Results">
         <Tile name="Pass rate" value={stats ? percent(stats.passRate) : '–'} tone={c.new > 0 ? 'bad' : 'good'}
-          note={previous ? <><Change now={stats.passRate} before={previous.passRate} show={(d) => `${Math.round(d * 1000) / 10} pts`} better="up" /> vs run {previous.id}</> : 'No earlier run'} />
+          note={previous ? <><Change now={stats.passRate} before={previous.passRate} show={(d) => `${Math.round(d * 1000) / 10} pts`} better="up" /> vs run {previous.id}</> : run.chosenTests !== null ? 'Of the chosen tests' : 'No earlier run'} />
         <Tile name="Passed" value={c.passed} note={`of ${total(c)}`} />
         <Tile name="New failures" value={c.new} tone={c.new > 0 ? 'bad' : undefined} note={kinds.length > 0 ? kinds.map(([kind, n]) => `${KIND[kind]} ${n}`).join(', ') : 'None'} />
-        <Tile name="Known failures" value={c.known} tone={c.known > 0 ? 'known' : undefined} note="Marked before" />
+        <Tile name="Known failures" value={c.known} tone={c.known > 0 ? 'known' : undefined} note="Marked by you" />
         <Tile name="Flaky" value={c.flaky} tone={c.flaky > 0 ? 'known' : undefined} note="Marked or by chance" />
         {missing > 0 ? <Tile name="Did not run" value={missing} note={`of ${run.expectedTests}`} tone="bad" /> : <Tile name="Skipped" value={c.skipped} note="By the tests" />}
       </Tiles>

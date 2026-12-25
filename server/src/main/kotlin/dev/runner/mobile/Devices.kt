@@ -27,6 +27,9 @@ import kotlin.time.TimeSource
 class DeviceException(message: String) : Exception(message)
 
 class Devices(private val tools: Tools) {
+    /** Emulators that Runner turned on, by their virtual device. A stopped run leaves one that is still booting. */
+    private val started = java.util.concurrent.ConcurrentHashMap<String, dev.runner.process.RunningProcess>()
+
     fun variables() = tools.variables()
 
     suspend fun list(): List<Device> = coroutineScope {
@@ -48,7 +51,7 @@ class Devices(private val tools: Tools) {
             })
         }
         val off = tools.ask("emulator", "-list-avds")?.takeIf { it.ok }?.lines.orEmpty().map { it.trim() }.filter { Regex("""[\w.-]+""").matches(it) }.map { Device(it.replace('_', ' '), it, "android", "emulator", false) }
-        return running + off.filter { device -> running.none { it.name == device.name } }
+        return running + off.filter { device -> running.none { it.kind == "emulator" && it.name == device.name } }
     }
 
     private suspend fun simulators(): List<Device> {
@@ -87,11 +90,11 @@ class Devices(private val tools: Tools) {
             tools.ask("xcrun", "simctl", "bootstatus", device.id, limit = 4.minutes)?.takeIf { it.ok } ?: throw DeviceException("${device.name} did not start.")
             return device.copy(ready = true)
         }
-        val emulator = tools.start(tools.find("emulator") ?: throw DeviceException("The Android emulator was not found."), listOf("-avd", device.id, "-no-snapshot-save"))
+        val emulator = started[device.id]?.takeIf { it.isAlive } ?: tools.start(tools.find("emulator") ?: throw DeviceException("The Android emulator was not found."), listOf("-avd", device.id, "-no-snapshot-save")).also { started[device.id] = it }
         val start = TimeSource.Monotonic.markNow()
         while (start.elapsedNow() < 4.minutes) {
             if (!emulator.isAlive) throw DeviceException("${device.name} did not start. Try it in Android Studio.")
-            val running = android().firstOrNull { it.name == device.name && it.ready }
+            val running = android().firstOrNull { it.kind == "emulator" && it.name == device.name.replace(Regex(" \\([^)]*\\)$"), "") && it.ready }
             if (running != null && tools.ask("adb", "-s", running.id, "shell", "getprop", "sys.boot_completed")?.text?.trim() == "1") return running
             delay(2.seconds)
         }

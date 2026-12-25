@@ -29,7 +29,7 @@ class JUnitReportTest {
         val file = fixture("playwright.xml")
         val results = JUnitReport.read(listOf(file))
         assertEquals(
-            listOf("cart.spec.ts › Cart › adds (1)", "[desktop] › cart.spec.ts › Cart › opens", "cart.spec.ts › Cart › later", "[phone] › cart.spec.ts › Cart › opens", "old.spec.ts › shows the total"),
+            listOf("[desktop] › cart.spec.ts › Cart › adds (1)", "[desktop] › cart.spec.ts › Cart › opens", "[desktop] › cart.spec.ts › Cart › later", "[phone] › cart.spec.ts › Cart › opens", "[desktop] › old.spec.ts › shows the total"),
             results.map { it.name },
         )
         val failed = results.first()
@@ -39,7 +39,7 @@ class JUnitReportTest {
     }
 
     @Test fun `older playwright puts the place into the message, so the cause comes from the text`() =
-        assertEquals("TimeoutError: locator.click: Timeout 100ms exceeded.", JUnitReport.read(listOf(fixture("playwright.xml"))).named("old.spec.ts › shows the total").cause)
+        assertEquals("TimeoutError: locator.click: Timeout 100ms exceeded.", JUnitReport.read(listOf(fixture("playwright.xml"))).named("[desktop] › old.spec.ts › shows the total").cause)
 
     @Test fun `tests with one name stay apart`() {
         val file = temp.resolve("a.xml").also { it.writeText("<testsuite><testcase classname='A' name='x'/><testcase classname='A' name='x'/></testsuite>") }

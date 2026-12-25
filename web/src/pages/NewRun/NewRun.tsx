@@ -1,10 +1,10 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { api } from '../../api/client';
 import type { RunRequest } from '../../api/types';
 import { ConfigErrors } from '../../components/ConfigErrors';
-import { Chip, Field, Problem, Select, Table } from '../../components/ui';
+import { Field, Problem, Select, Table } from '../../components/ui';
 import type { ProjectConfig } from '../../config/readConfig';
 import { useConfig, useProject } from '../../project/ProjectContext';
 import { useStartRun } from '../../run/useStartRun';
@@ -28,6 +28,8 @@ function Form({ config }: { config: ProjectConfig }) {
   const starter = useStartRun(project.id);
   const [params] = useSearchParams();
   const page = params.get('page');
+  /** Tests that were picked on the Tests page. */
+  const picked = (useLocation().state as { picked?: string[] } | null)?.picked ?? [];
   const folders = Object.entries(config.folders);
   const testFolders = folders.filter(([, f]) => f.use === 'tests').map(([key]) => key);
   const startedByTests = folders.some(([, f]) => f.use === 'app' && f.start === 'by-tests');
@@ -40,7 +42,7 @@ function Form({ config }: { config: ProjectConfig }) {
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [testsBranch, setTestsBranch] = useState<string | null>(null);
   const [environment, setEnvironment] = useState(environments[0]?.value ?? BY_TESTS);
-  const [what, setWhat] = useState(page === null ? 'all' : 'page');
+  const [what, setWhat] = useState(page !== null ? 'page' : picked.length > 0 ? 'picked' : 'all');
   const [saving, setSaving] = useState(false);
   const [target, setTarget] = useState('');
 
@@ -56,7 +58,7 @@ function Form({ config }: { config: ProjectConfig }) {
   const noAccess = branchLists.find((q) => q.error)?.error;
 
   const { data: past } = useQuery({ queryKey: ['runs', { project: project.id, tests }], queryFn: () => api.runs({ project: project.id, tests }) });
-  const failed = past?.find((r) => r.counts !== null);
+  const failed = past?.find((r) => r.counts !== null && r.times === 1);
   const canRepeat = failed?.counts && failed.counts.new + failed.counts.known + failed.counts.flaky > 0 ? failed : undefined;
 
   const { data: coverage } = useQuery({ queryKey: ['coverage', project.id], queryFn: () => api.coverage(project.id), enabled: page !== null });
@@ -65,6 +67,7 @@ function Form({ config }: { config: ProjectConfig }) {
   const refs = () => Object.fromEntries(used.map(([key, f]) => [key, key === tests && shared && testsBranch !== null ? testsBranch : branchOf(f.repo)]));
   const send = async (confirmed: boolean) => {
     let selection: RunRequest['selection'] = { type: 'all' };
+    if (what === 'picked') selection = { type: 'names', names: picked };
     if (what === 'page') selection = { type: 'names', names: ofPage };
     if (what === 'failed' && canRepeat) {
       const results = await api.results(canRepeat.id);
@@ -114,10 +117,10 @@ function Form({ config }: { config: ProjectConfig }) {
       <aside className="side card stack">
         <h2>Ready to run</h2>
         <Select label="What to run" value={what} onChange={setWhat}
-          options={[{ value: 'all', label: 'All tests' }, ...(page !== null ? [{ value: 'page', label: `Tests of ${page} (${ofPage.length})` }] : []), ...(canRepeat ? [{ value: 'failed', label: `Only failures of run ${canRepeat.id}` }] : [])]} />
+          options={[{ value: 'all', label: 'All tests' }, ...(picked.length > 0 ? [{ value: 'picked', label: picked.length === 1 ? 'The chosen test' : `The ${picked.length} chosen tests` }] : []), ...(page !== null ? [{ value: 'page', label: `Tests of ${page} (${ofPage.length})` }] : []), ...(canRepeat ? [{ value: 'failed', label: `Only failures of run ${canRepeat.id}` }] : [])]} />
         {environments.length > 0
           ? <Select label="Environment" value={environment} options={environments} onChange={setEnvironment} />
-          : <Field label="Environment"><Chip>None set up</Chip></Field>}
+          : <Field label="Environment"><span className="quiet">None. The tests take care of it.</span></Field>}
         {targets && (targets.options.length > 0 || targets.kind === 'device') && (
           <Select label={targets.kind === 'device' ? 'Device' : 'Browser or device'} value={target} onChange={setTarget} options={[
             { value: '', label: targets.kind === 'device' ? 'The first that is ready' : targets.kind === 'project' ? 'All of the configuration' : 'As the tests choose' },

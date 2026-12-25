@@ -47,13 +47,13 @@ export function NewProject({ choose }: { choose: (id: number) => void }) {
           </div>
           {look.isPending && <p className="quiet">The first time, a large repository takes a few minutes.</p>}
         </form>
-      ) : <Plan repos={repos} onBack={() => setRepos(null)} choose={choose} />}
+      ) : <Plan key={repos.map((r) => `${r.url} ${r.branch}`).join()} repos={repos} onRepos={setRepos} onBack={() => setRepos(null)} choose={choose} />}
       {!repos && <details><summary>I already have a runner.yaml</summary><div style={{ paddingTop: 16 }}><AddProject /></div></details>}
     </div>
   );
 }
 
-function Plan({ repos, onBack, choose }: { repos: FoundRepository[]; onBack: () => void; choose: (id: number) => void }) {
+function Plan({ repos, onRepos, onBack, choose }: { repos: FoundRepository[]; onRepos: (repos: FoundRepository[]) => void; onBack: () => void; choose: (id: number) => void }) {
   const navigate = useNavigate();
   const queries = useQueryClient();
   const [name, setName] = useState(repos[0]!.name);
@@ -61,6 +61,10 @@ function Plan({ repos, onBack, choose }: { repos: FoundRepository[]; onBack: () 
   const [start, setStart] = useState<Start>(() => suggestStart(repos, foldersOf(repos)));
   const change = (id: string, part: Partial<SetupFolder>) => setFolders(folders.map((f) => (f.id === id ? { ...f, ...part } : f)));
   const field = (f: SetupFolder, key: string, value: string) => change(f.id, { fields: { ...f.fields, [key]: value } });
+  const branch = useMutation({
+    mutationFn: async ({ repo, name: wanted }: { repo: FoundRepository; name: string }) => ({ ...(await api.lookAt(repo.url, wanted)), name: repo.name }),
+    onSuccess: (next) => onRepos(repos.map((r) => (r.url === next.url ? next : r))),
+  });
   const tests = folders.filter((f) => f.use === 'tests');
   const problem = !name.trim() ? 'Give the project a name.' : tests.length === 0 ? 'Choose a folder with tests, or add it by hand.'
     : tests.some((f) => !f.fields.framework || !f.fields.run?.trim() || !f.path.trim()) ? 'Tests need a path, a framework and a command.'
@@ -77,6 +81,8 @@ function Plan({ repos, onBack, choose }: { repos: FoundRepository[]; onBack: () 
   return (
     <form className="stack loose" onSubmit={(e) => { e.preventDefault(); if (!problem) create.mutate(); }}>
       <Field label="Project name"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <div className="row">{repos.map((r) => <div key={r.name} style={{ flex: '1 1 240px' }}><Select label={`Default branch of ${r.name}`} value={r.branch} options={r.branches} onChange={(b) => branch.mutate({ repo: r, name: b })} /></div>)}</div>
+      {branch.isPending && <p className="quiet">Reading the branch…</p>}{branch.error && <Problem error={branch.error} />}
       <section className="stack">
         <h2>What Runner found</h2>
         {folders.length === 0 && <p>Nothing that Runner recognizes. Add the folder with tests by hand.</p>}
@@ -92,6 +98,7 @@ function Plan({ repos, onBack, choose }: { repos: FoundRepository[]; onBack: () 
                 <div style={{ flex: '1 1 180px' }}><Select label="Framework" value={f.fields.framework ?? ''} onChange={(v) => change(f.id, { fields: { ...f.fields, framework: v, run: f.fields.run?.trim() ? f.fields.run : COMMAND[v]! } })} options={[...(f.fields.framework ? [] : [{ value: '', label: 'Choose…' }]), ...FRAMEWORKS]} /></div>
                 <div style={{ flex: '2 1 300px' }}><Field label="Test command"><input className="mono" value={f.fields.run ?? ''} onChange={(e) => field(f, 'run', e.target.value)} /></Field></div>
               </div>
+              {f.fields.framework !== 'playwright' && <Field label="Result files (empty: where Gradle or Maven puts them)"><input className="mono" value={f.fields.results ?? ''} onChange={(e) => field(f, 'results', e.target.value)} placeholder="build/test-results/**/*.xml" /></Field>}
               {f.fields.framework === 'playwright' && <Field label="Install command"><input className="mono" value={f.fields.install ?? ''} onChange={(e) => field(f, 'install', e.target.value)} placeholder="npm ci && npx playwright install" /></Field>}
             </>}
             {f.use === 'app' && <Field label="Build command (empty: none)"><input className="mono" value={f.fields.build ?? ''} onChange={(e) => field(f, 'build', e.target.value)} placeholder="npm ci && npm run build" /></Field>}

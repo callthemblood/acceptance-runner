@@ -26,6 +26,7 @@ class FolderScannerTest {
         file("android/app/build.gradle.kts")
         file("ios/Runner.xcodeproj/project.pbxproj")
         file("test/acceptance/playwright.config.ts", "export default {}")
+        file("test/acceptance/package-lock.json")
     }
 
     @Test fun `flutter application with its tests inside`() {
@@ -48,6 +49,16 @@ class FolderScannerTest {
         flutter()
         file("test/acceptance/playwright.config.ts", "export default { webServer: { command: 'serve' } }")
         assertEquals(StartMode.BY_TESTS, scan().at("/").config!!.start)
+    }
+
+    @Test fun `a workspace is installed where its lock file is, and an application is built for its web server`() {
+        file("pnpm-lock.yaml"); file("package.json", "{}")
+        file("apps/e2e/package.json", "{}"); file("apps/e2e/playwright.config.ts", "export default { webServer: { command: 'pnpm preview' } }")
+        file("apps/web/package.json", "{ \"scripts\": { \"build\": \"vite build\", \"preview\": \"vite preview\" }, \"dependencies\": { \"react\": \"19\" } }")
+        assertEquals("cd ../.. && pnpm install --frozen-lockfile", scan().at("apps/e2e").config!!.install)
+        assertEquals("(cd ../.. && pnpm install --frozen-lockfile) && npm run build", scan().at("apps/web").config!!.build)
+        file("apps/e2e/playwright.config.ts", "export default { webServer: { command: 'pnpm dev' } }")
+        assertEquals("cd ../.. && pnpm install --frozen-lockfile", scan().at("apps/web").config!!.build)
     }
 
     @Test fun `gradle with selenium is tests`() {

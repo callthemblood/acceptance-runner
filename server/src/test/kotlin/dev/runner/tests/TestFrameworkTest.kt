@@ -61,8 +61,8 @@ class TestFrameworkTest {
     }
 
     @Test fun `playwright filters by title`() {
-        assertEquals("npx playwright test --reporter=list,junit --grep 'Cart adds \\(1\\)'", playwright(names("a.spec.ts › Cart › adds (1)")))
-        assertEquals("npx playwright test --reporter=list,junit --grep 'Cart opens|total'", playwright(names("[phone] › a.spec.ts › Cart › opens", "b.spec.ts › total")))
+        assertEquals("npx playwright test --reporter=list,junit --grep '(^| )(a\\.spec\\.ts Cart adds \\(1\\))(?= @|$)'", playwright(names("a.spec.ts › Cart › adds (1)")))
+        assertEquals("npx playwright test --reporter=list,junit --grep '(^| )(phone a\\.spec\\.ts Cart opens|b\\.spec\\.ts total)(?= @|$)'", playwright(names("[phone] › a.spec.ts › Cart › opens", "b.spec.ts › total")))
     }
 
     @Test fun `quotes around the filter do not reach the build tool`() {

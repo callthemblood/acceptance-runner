@@ -1,5 +1,8 @@
 import type { TestResult } from '../../api/types';
 
+/** `org.opentest4j.AssertionFailedError: x` without the package. */
+export const shortCause = (cause: string | null) => (cause ?? '').replace(/^(?:[\w$]+\.)+(?=[\w$]+(?:Error|Exception|Failure)\b)/, '');
+
 /** The same mistake in other words: numbers, addresses, ids and values in quotes differ from test to test. */
 export const alike = (cause: string | null) => (cause ?? 'No reason given')
   .replace(/^(?:[\w$]+\.)+(?=[\w$]+(?:Error|Exception|Failure)\b)/, '').replace(/https?:\/\/\S+/g, '…').replace(/"[^"]*"|'[^']*'|`[^`]*`|<[^>]*>/g, '…')

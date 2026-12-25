@@ -100,7 +100,7 @@ test.describe('one repository and Playwright', () => {
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByLabel('Project name').fill('Water');
     await expect(page.getByRole('radio', { name: /The tests start it/ })).toBeChecked();
-    await page.getByLabel(/Build command/).fill('npm ci && npm run build');
+    await expect(page.getByLabel(/Build command/)).toHaveValue('npm ci && npm run build');
     await page.getByRole('button', { name: 'Create and check' }).click();
     await expect(page.getByText('Everything a run needs is here.')).toBeVisible();
     file = join(process.env.E2E_FOLDER!, 'home/projects/water/runner.yaml');

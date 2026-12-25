@@ -1,11 +1,12 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { api } from '../../api/client';
 import type { ConfigFile } from '../../api/types';
 import { Dialog, Field, Problem, Table } from '../../components/ui';
 import { setIn } from '../../config/editYaml';
 import { readConfig, type ProjectConfig } from '../../config/readConfig';
 import { ErrorList, useDraft, type Draft } from '../../config/useDraft';
-import { AddProject } from '../../project/AddProject';
 import { useConfig } from '../../project/ProjectContext';
 
 export function Configuration() {
@@ -35,7 +36,28 @@ function Editor({ project, name, path, file }: { project: number; name: string; 
       {showText
         ? <Field label="runner.yaml"><textarea className="mono" rows={28} spellCheck={false} value={draft.text} onChange={(e) => draft.change(e.target.value)} style={{ padding: 12 }} /></Field>
         : <Form config={config} draft={draft} />}
-      <details><summary>Add another project</summary><div style={{ paddingTop: 16 }}><AddProject /></div></details>
+      <section className="stack">
+        <h2>Projects</h2>
+        <div className="row"><Link className="button secondary" to="/new-project">New project…</Link><RemoveProject project={project} name={name} path={path} /></div>
+      </section>
+    </>
+  );
+}
+
+function RemoveProject({ project, name, path }: { project: number; name: string; path: string }) {
+  const queries = useQueryClient();
+  const navigate = useNavigate();
+  const [asking, setAsking] = useState(false);
+  const remove = useMutation({ mutationFn: () => api.removeProject(project), onSuccess: async () => { await navigate('/'); await queries.invalidateQueries({ queryKey: ['projects'] }); } });
+  return (
+    <>
+      <button type="button" className="danger" onClick={() => setAsking(true)}>Remove {name} from Runner</button>
+      {asking && (
+        <Dialog title={`Remove ${name} from Runner?`} onClose={() => setAsking(false)} actions={<button type="button" className="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>Remove</button>}>
+          <p>The project leaves the list. Its file and its runs stay. To bring it back, add this file again:</p><p className="mono">{path}</p>
+          {remove.error && <Problem error={remove.error} />}
+        </Dialog>
+      )}
     </>
   );
 }

@@ -423,6 +423,28 @@ environments:
         assertEquals("Stable: passed 3 of 3 times.", execute(config(run = "sh run.sh {filter}"), create(selection = Selection.Names(listOf("A.x"), times = 3))).reason)
     }
 
+    @Test fun `each round keeps its own screenshot and evidence, and Stop keeps the rounds`() = runBlocking {
+        e2e.commit("run.sh" to "n=\$(cat $out/n 2>/dev/null || echo 0); n=\$((n+1)); echo \$n > $out/n; [ \$n -eq 4 ] && touch $out/testing && sleep 60; mkdir -p results shots; echo shot\$n > shots/A.x.png; cat bad.txt > results/r.xml; echo '{\"test\":\"A.x\",\"evidence\":{\"url\":\"http://x/'\$n'\"}}' > \"\$RUNNER_EVIDENCE_DIR/a.json\"; exit 1",
+            "bad.txt" to "<testsuite>${failed("A.x")}</testsuite>")
+        val config = config(run = "sh run.sh {filter}", e2e = ", artifacts: shots")
+        val run = create(selection = Selection.Names(listOf("A.x"), times = 9))
+        val job = launch(Dispatchers.IO) { executor().execute(run, config, temp) { events += it } }
+        while (!out.resolve("testing").exists()) delay(20)
+        job.cancelAndJoin()
+        val results = store.results(run.id)
+        assertEquals(listOf("A.x", "A.x #2", "A.x #3"), results.map { it.result.name })
+        assertEquals(listOf("shot1", "shot2", "shot3"), results.map { home.resolve("runs/${run.id}/files/${it.result.attachments.single()}").readText().trim() })
+        assertEquals(listOf("http://x/1", "http://x/2", "http://x/3"), results.map { store.evidence(run.id).getValue(it.result.name).url })
+        assertContains(events, RunEvent.Progress(0, 3, 0, 9))
+    }
+
+    @Test fun `a check of stability stops when nothing can run`() {
+        e2e.commit("run.sh" to "echo x >> $out/n; exit 1")
+        val run = execute(config(run = "sh run.sh {filter}"), create(selection = Selection.Names(listOf("A.x"), times = 5)))
+        assertEquals("The test command ended with code 1, but no test failed.", run.reason)
+        assertEquals(1, out.resolve("n").readLines().size)
+    }
+
     @Test fun `appium tests get a device and a server`() {
         program("adb", "case \"\$*\" in *avd*) echo Pixel_8; echo OK;; *devices*) echo 'List of devices attached'; echo 'emulator-5554 device product:x model:sdk';; esac")
         program("xcrun", "exit 1")
@@ -482,6 +504,14 @@ environments:
         val again = store.create(RunRequest(1, mapOf("web" to "main", "e2e" to "main"), "e2e", null, commits = first.refs.associate { it.folder to it.sha!! }))
         assertEquals(RunStatus.PASSED, execute(config(), again).status)
         assertEquals(old, store.get(again.id)!!.refs.single { it.folder == "e2e" }.sha)
+    }
+
+    @Test fun `a mark does not change a check of stability`() {
+        e2e.commit("run.sh" to "mkdir -p results; if test -e $out/n; then cat bad.txt; else cat good.txt; fi > results/r.xml; touch $out/n", "good.txt" to "<testsuite>${case("A.x")}</testsuite>", "bad.txt" to "<testsuite>${failed("A.x")}</testsuite>")
+        val run = execute(config(run = "sh run.sh {filter}"), create(selection = Selection.Names(listOf("A.x"), times = 3)))
+        val before = store.results(run.id).map { it.label }
+        relabel(store, run, config(rest = "known_failures: [{ test: A.x }]"))
+        assertEquals(before, store.results(run.id).map { it.label })
     }
 
     @Test fun `marks change the labels and the status of a finished run`() {

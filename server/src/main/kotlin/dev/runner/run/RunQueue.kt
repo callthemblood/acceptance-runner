@@ -12,6 +12,7 @@ import dev.runner.store.ProjectStore
 import dev.runner.store.RunStore
 import dev.runner.tests.Selection
 import dev.runner.tests.TestStatus
+import dev.runner.tests.withoutNumber
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -60,7 +61,7 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
         if (times !in 1..50) throw InvalidRequest("A test can be repeated up to 50 times.")
         val run = store.get(id) ?: throw NotFound("Run")
         return submit(RunRequest(
-            run.projectId, run.refs.associate { it.folder to it.branch }, run.testsFolder, run.environment, if (names == null) run.selection else Selection.Names(names.map { if (times > 1) it.replace(Regex(" #\\d+$"), "") else it }.distinct(), times),
+            run.projectId, run.refs.associate { it.folder to it.branch }, run.testsFolder, run.environment, if (names == null) run.selection else Selection.Names(names, times),
             confirmed, commits = run.refs.mapNotNull { ref -> ref.sha?.let { ref.folder to it } }.toMap(), origin = if (times > 1) "Stability check from run $id" else "Repeat of run $id", target = run.target,
         ))
     }
@@ -173,7 +174,8 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
         if (request.commits.isNotEmpty()) used.keys.firstOrNull { it !in request.commits }?.let {
             throw InvalidRequest("Folder $it was not part of that run, so it cannot be repeated on the same commits. Start a new run.")
         }
-        return request.copy(refs = used.mapValues { (key, folder) -> request.refs[key] ?: config.repos.getValue(folder.repo).branch }, commits = request.commits.filterKeys { it in used })
+        val selection = (request.selection as? Selection.Names)?.let { it.copy(names = it.names.map(String::withoutNumber).distinct()) } ?: request.selection
+        return request.copy(selection = selection, refs = used.mapValues { (key, folder) -> request.refs[key] ?: config.repos.getValue(folder.repo).branch }, commits = request.commits.filterKeys { it in used })
     }
 
     private companion object {

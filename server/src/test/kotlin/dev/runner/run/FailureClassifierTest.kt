@@ -44,6 +44,12 @@ class FailureClassifierTest {
 
     @Test fun `passed tests have no label`() = assertEquals(null, label(run("s1"), TestResult("A.x", TestStatus.PASSED, 1.0)))
 
+    @Test fun `a mark without a playwright project is for all of them`() {
+        val config = ProjectConfig("P", emptyMap(), emptyMap(), flakyTests = listOf(FlakyMark("a.spec.ts › x"), FlakyMark("[phone] › a.spec.ts › y")))
+        fun label(name: String) = FailureClassifier(store).label(run("s9"), config, listOf(TestResult(name, TestStatus.FAILED, 1.0, "Boom")), sameApplication = true).single().label
+        assertEquals(listOf(FailureLabel.FLAKY, FailureLabel.FLAKY, FailureLabel.NEW, FailureLabel.FLAKY), listOf("[phone] › a.spec.ts › x", "a.spec.ts › x", "[desktop] › a.spec.ts › y", "[phone] › a.spec.ts › y").map(::label))
+    }
+
     @Test fun `marked by hand`() {
         flaky = listOf(FlakyMark("A.x"))
         assertEquals(FailureLabel.FLAKY, label(run("s1"), failure()))

@@ -36,6 +36,7 @@ import dev.runner.tests.TestResult
 import dev.runner.tests.TestStatus
 import dev.runner.tests.frameworkOf
 import dev.runner.tests.withoutNumber
+import dev.runner.tests.withoutProject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -116,6 +117,11 @@ class RunExecutor(
         private var list: ListProgress? = null
         private var begun: Begun? = null
         private var server: AppiumServer? = null
+        /** Finished rounds of a stability check, with their files already kept. */
+        private val rounds = mutableListOf<TestResult>()
+        private val roundEvidence = mutableMapOf<String, Evidence>()
+        /** The project is part of a name when it was chosen, so that a test has one name in all runs. */
+        private val withProject = run.target != null || (run.selection as? Selection.Names)?.names?.any { it.startsWith("[") } == true
         /** For the tests: the device and where Appium answers. */
         private var device = emptyMap<String, String>()
 
@@ -172,21 +178,17 @@ class RunExecutor(
             begun = Begun(tests, dir, reportDir, ::reports)
 
             var code = 0
-            val rounds = mutableListOf<TestResult>()
             var testsStart = Instant.now()
             stage(Stage.TESTS) {
                 tests.install?.let { command("install command of ${run.testsFolder}", it, run.testsFolder, TESTS_LOG) }
                 if (tests.framework == "appium") prepareDevice(tests)
                 testsStart = Instant.now()
                 if (run.times == 1 || tests.framework == "playwright") code = runTests(tests, command, ::reports)
-                else repeat(run.times) { round ->
-                    log.write(TESTS_LOG, "Round ${round + 1} of ${run.times}")
+                else for (round in 1..run.times) {
+                    log.write(TESTS_LOG, "Round $round of ${run.times}")
                     code = maxOf(code, runTests(tests, command, ::reports))
-                    val files = reports()
-                    if (files.any { JUnitReport.isOlderThan(it, testsStart) }) throw RunFailed(CACHED)
-                    rounds += JUnitReport.read(files)
-                    // Without its reports a build tool does not take the next round for done already.
-                    files.forEach { it.deleteIfExists() }
+                    // Without a report the next rounds would end the same way.
+                    if (!keepRound(begun!!, testsStart)) break
                 }
             }
             run = run.copy(exitCode = code)
@@ -196,11 +198,11 @@ class RunExecutor(
                 if (reports().any { JUnitReport.isOlderThan(it, testsStart) }) {
                     throw RunFailed(CACHED)
                 }
-                val read = numbered(rounds).ifEmpty { JUnitReport.read(reports()) }.ifEmpty { list?.results().orEmpty() }
+                val read = rounds.toList().ifEmpty { JUnitReport.read(reports(), withProject) }.ifEmpty { listed(dir) }
                 results = save(finished(read), begun!!)
                 run = run.copy(expectedTests = expectedTests(read.size, results))
             }
-            if (run.times > 1) return Verdict.ofStability(results, run.times)
+            if (run.times > 1 && results.isNotEmpty()) return Verdict.ofStability(results, run.times)
             return Verdict.of(code, results, run.expectedTests, store.fewerThanBefore(run, code, results.size))
         }
 
@@ -212,9 +214,31 @@ class RunExecutor(
             device = devices.variables() + mapOf("RUNNER_TARGET" to found.id, "RUNNER_DEVICE" to found.name, "RUNNER_PLATFORM" to found.platform, "APPIUM_URL" to url)
         }
 
-        private fun numbered(rounds: List<TestResult>): List<TestResult> {
-            val seen = mutableMapOf<String, Int>()
-            return rounds.map { val n = seen.merge(it.name, 1, Int::plus)!!; if (n == 1) it else it.copy(name = "${it.name} #$n") }
+        /** Takes the results, screenshots and evidence of one round, and makes room for the next. False when there was no report. */
+        private fun keepRound(begun: Begun, testsStart: Instant): Boolean {
+            val files = begun.reports()
+            if (files.any { JUnitReport.isOlderThan(it, testsStart) }) throw RunFailed(CACHED)
+            val read = JUnitReport.read(files)
+            val evidence = extras(read, begun)
+            val kept = keepAttachments(read, begun.tests, begun.dir, begun.reportDir, first = rounds.size)
+            for (result in kept) {
+                val n = rounds.count { it.name.withoutNumber() == result.name.withoutNumber() } + 1
+                val name = if (n == 1) result.name.withoutNumber() else "${result.name.withoutNumber()} #$n"
+                evidence[result.name]?.let { roundEvidence[name] = it }
+                rounds += result.copy(name = name)
+            }
+            // Without its reports a build tool does not take the next round for done already.
+            files.forEach { it.deleteIfExists() }
+            begun.tests.artifacts?.let { findFiles(begun.dir, it) }?.forEach { it.deleteIfExists() }
+            delete(begun.reportDir.resolve(EVIDENCE)); begun.reportDir.resolve(EVIDENCE).createDirectories()
+            return read.isNotEmpty()
+        }
+
+        /** What Playwright's lines said. They name files from the folder of the configuration, reports from the folder with the tests. */
+        private fun listed(dir: Path): List<TestResult> {
+            val config = dir.toFile().listFiles().orEmpty().firstOrNull { Regex("""playwright\.config\.[cm]?[jt]s""").matches(it.name) }?.readText().orEmpty()
+            val testDir = Regex("""\btestDir\s*:\s*['"](?:\./)?([^'"]+?)/?['"]""").find(config)?.groupValues?.get(1)?.takeIf { it != "." }
+            return list?.results(testDir?.let { "$it/" }.orEmpty(), withProject).orEmpty()
         }
 
         /** Without the tests that Playwright only calls skipped because they never got their turn. */
@@ -227,12 +251,16 @@ class RunExecutor(
 
         /** The number of tests there should have been, if fewer have a result. */
         private fun expectedTests(reported: Int, results: List<LabeledResult>): Int? {
+            // Nothing ran at all: how the command ended says more than a count.
+            if (results.isEmpty() && reported == 0 && list?.total == null) return null
             val selection = run.selection
             val all = if (selection is Selection.Names) {
                 val playwright = begun!!.tests.framework == "playwright"
-                fun plain(name: String) = if (playwright) name.replace(Regex("""^\[[^]]*] › """), "").replace(Regex(" #\\d+$"), "") else name.replace(Regex("""(\.\[|\s*\(|\[| #\d+$).*$"""), "")
+                fun plain(name: String) = if (playwright) name.withoutNumber() else name.replace(Regex("""(\.\[|\s*\(|\[| #\d+$).*$"""), "")
                 val ran = results.mapTo(mutableSetOf()) { plain(it.result.name) }
-                maxOf(results.size + selection.names.map(::plain).distinct().count { it !in ran }, selection.names.size * selection.times)
+                // Names from the code have no Playwright project.
+                val anywhere = ran.mapTo(mutableSetOf()) { it.withoutProject() }
+                maxOf(results.size + selection.names.map(::plain).distinct().count { it !in ran && it !in anywhere }, selection.names.size * selection.times)
             } else if (list?.total != null) 0 else store.lastComplete(run, sameTests = true)?.let { store.results(it.id).size } ?: 0
             return maxOf(all, reported, list?.total ?: 0).takeIf { it > results.size }
         }
@@ -241,12 +269,12 @@ class RunExecutor(
         private fun saveUnfinished() {
             val begun = begun ?: return
             try {
-                val read = begun.reports().flatMap { file -> runCatching { JUnitReport.read(listOf(file)) }.getOrDefault(emptyList()) }
-                    .ifEmpty { list?.results().orEmpty() }
+                val read = rounds.toList().ifEmpty { begun.reports().flatMap { file -> runCatching { JUnitReport.read(listOf(file), withProject) }.getOrDefault(emptyList()) } }
+                    .ifEmpty { listed(begun.dir) }
                 val finished = finished(read)
                 if (finished.isEmpty()) return
                 save(finished, begun)
-                val all = list?.total ?: store.lastComplete(run)?.takeIf { run.selection is Selection.All }?.let { store.results(it.id).size }
+                val all = list?.total ?: (run.selection as? Selection.Names)?.let { it.names.size * it.times } ?: store.lastComplete(run)?.takeIf { run.selection is Selection.All }?.let { store.results(it.id).size }
                 run = run.copy(expectedTests = all?.takeIf { it > finished.size })
             } catch (e: Exception) {
                 LOG.warn("The results of stopped run {} could not be kept: {}", run.id, e.message)
@@ -254,12 +282,11 @@ class RunExecutor(
         }
 
         private fun save(read: List<TestResult>, begun: Begun): List<LabeledResult> {
-            // Evidence is an extra. Results never depend on it.
-            val evidence = try { evidence(read, begun) } catch (e: Exception) { LOG.warn("The evidence of run ${run.id} could not be read", e); emptyMap() } catch (e: OutOfMemoryError) { LOG.warn("The evidence of run ${run.id} is too large", e); emptyMap() }
+            val evidence = if (rounds.isNotEmpty()) roundEvidence else extras(read, begun)
             store.saveEvidence(run.id, evidence.mapKeys { mask.apply(it.key) })
             // The files are as the tests wrote them, and may hold secrets.
             delete(begun.reportDir.resolve(EVIDENCE))
-            val results = keepAttachments(read, begun.tests, begun.dir, begun.reportDir).map(::masked)
+            val results = (if (rounds.isNotEmpty()) read else keepAttachments(read, begun.tests, begun.dir, begun.reportDir)).map(::masked)
             if (run.times > 1) {
                 // The same test on the same commits, now green and now red, is flaky by definition.
                 val passed = results.filter { it.status == TestStatus.PASSED }.mapTo(mutableSetOf()) { it.name.withoutNumber() }
@@ -272,6 +299,11 @@ class RunExecutor(
                 LabeledResult(result, label, if (result.status == TestStatus.FAILED) FailureKind.of(result.cause, result.details, evidence[result.name]) else null)
             }.also { store.saveResults(run.id, it) }
         }
+
+        /** Evidence is an extra. Results never depend on it. */
+        private fun extras(read: List<TestResult>, begun: Begun): Map<String, Evidence> = try { evidence(read, begun) } catch (e: Exception) {
+            LOG.warn("The evidence of run ${run.id} could not be read", e); emptyMap()
+        } catch (e: OutOfMemoryError) { LOG.warn("The evidence of run ${run.id} is too large", e); emptyMap() }
 
         private fun evidence(results: List<TestResult>, begun: Begun): Map<String, Evidence> {
             val written = EvidenceFiles.read(begun.reportDir.resolve(EVIDENCE))
@@ -374,7 +406,9 @@ class RunExecutor(
         private suspend fun runTests(tests: FolderConfig, command: TestCommand, reports: () -> List<Path>): Int = coroutineScope {
             val list = if (tests.framework == "playwright") ListProgress() else null
             this@Execution.list = list
-            fun show(counts: TestCounts) = emit(RunEvent.Progress(counts.passed, counts.failed, counts.skipped, counts.total))
+            val done = TestCounts.of(rounds.map { it.status })
+            val all = (run.selection as? Selection.Names)?.takeIf { it.times > 1 }?.let { it.names.size * it.times }
+            fun show(counts: TestCounts) = emit(RunEvent.Progress(done.passed + counts.passed, done.failed + counts.failed, done.skipped + counts.skipped, counts.total ?: all))
             log.write(TESTS_LOG, "$ ${mask.apply(command.command)}")
             val process = processes.start(CommandSpec(command.command, directory(run.testsFolder), command.defaults + variables(tests) + command.env + ("RUNNER_EVIDENCE_DIR" to output.resolve("report/$EVIDENCE").createDirectories().toString())), mask) { line ->
                 log.write(TESTS_LOG, line)
@@ -398,7 +432,7 @@ class RunExecutor(
         )
 
         /** Copies the files of failed tests next to the logs and gives their paths there. */
-        private fun keepAttachments(results: List<TestResult>, tests: FolderConfig, dir: Path, reportDir: Path): List<TestResult> {
+        private fun keepAttachments(results: List<TestResult>, tests: FolderConfig, dir: Path, reportDir: Path, first: Int = 0): List<TestResult> {
             val failed = results.filter { it.status == TestStatus.FAILED }
             val artifacts = tests.artifacts?.let { findFiles(dir, it) }.orEmpty().groupBy { file ->
                 val path = plain(dir.relativize(file).toString())
@@ -413,7 +447,7 @@ class RunExecutor(
                     // The report is written by the tests, so it must not be able to publish other files of this computer.
                     .filter { it.isRegularFile() && (isBelow(it, work) || isBelow(it, reportDir)) }.distinctBy { it.toRealPath() }
                 result.copy(attachments = files.mapIndexed { k, file ->
-                    val path = "$i/$k/${file.name}"
+                    val path = "${first + i}/$k/${file.name}"
                     Files.copy(file, output.resolve("files/$path").createParentDirectories())
                     path
                 })

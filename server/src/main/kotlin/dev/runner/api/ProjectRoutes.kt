@@ -15,6 +15,7 @@ import dev.runner.coverage.CoverageScanner
 import dev.runner.run.CommandsNotApproved
 import dev.runner.run.InvalidRequest
 import dev.runner.run.NotFound
+import dev.runner.run.RunStatus
 import dev.runner.run.isBelow
 import dev.runner.run.startsApplication
 import dev.runner.scan.FolderScanner
@@ -42,6 +43,13 @@ import kotlin.io.path.name
 fun Route.projectRoutes(app: App) {
     get("/projects") { call.respond(app.projects.list()) }
     post("/projects") { call.respond(add(app, call.receive<AddProject>().configPath)) }
+
+    post("/projects/{id}/remove") {
+        val project = project(app)
+        if (app.runs.withStatus(RunStatus.QUEUED, RunStatus.RUNNING).any { it.projectId == project.id }) throw InvalidRequest("A run of this project is going or waiting. Stop it first.")
+        app.projects.remove(project.id)
+        call.respond(HttpStatusCode.NoContent)
+    }
 
     get("/projects/{id}/config") {
         val project = project(app)

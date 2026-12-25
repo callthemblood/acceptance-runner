@@ -67,6 +67,11 @@ class GitClient(home: Path, private val processes: ProcessRunner) {
 
     suspend fun text(url: String, sha: String, file: String): String = withContext(Dispatchers.IO) { local(mirror(url), "show", "$sha:$file").joinToString("\n") }
 
+    /** Whether any file of [sha] below [path] holds [word]. */
+    suspend fun holds(url: String, sha: String, word: String, path: String): Boolean = withContext(Dispatchers.IO) {
+        git(mirror(url), "grep", "-q", "-F", "-e", word, sha, "--", path.trim('/').ifEmpty { "." }).first == 0
+    }
+
     /** Commits of [to] that [from] does not have, newest first. With [path], only those that touch it. */
     suspend fun log(url: String, from: String, to: String, path: String, most: Int): List<Commit> = withContext(Dispatchers.IO) {
         local(mirror(url), "log", "--no-merges", "--format=%H%x1f%an%x1f%aI%x1f%s", "-n", "$most", "$from..$to", "--", path.trim('/').ifEmpty { "." }).mapNotNull { line ->

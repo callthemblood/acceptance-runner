@@ -23,7 +23,9 @@ import kotlin.io.path.exists
 
 @Serializable data class LookAt(val url: String, val branch: String? = null)
 /** What Runner found in a repository that is not part of a project yet. */
-@Serializable data class RepositoryMessage(val url: String, val name: String, val branch: String, val branches: List<String>, val folders: List<SuggestionMessage>, val files: List<String>)
+@Serializable data class RepositoryMessage(val url: String, val name: String, val branch: String, val branches: List<String>, val folders: List<SuggestionMessage>,
+    /** Compose files with the first port that is published for people, not for a database. */
+    val compose: Map<String, Int?>, val startedByTests: Boolean)
 @Serializable data class NewProject(val name: String, val text: String)
 /** [kind]: `device` for phones, `project` for projects of the Playwright configuration, `name` for the list in runner.yaml. */
 @Serializable data class Targets(val kind: String, val options: List<Device>)
@@ -44,8 +46,10 @@ fun Route.setupRoutes(app: App) {
             try { app.git.checkout(url, sha, copy); FolderScanner().scan(copy, name) } finally { delete(copy) }
         }
         // For recognizing how the application starts.
-        val files = app.git.files(url, sha).filter { file -> file.count { it == '/' } < 3 && Regex("""(compose|docker-compose)\.ya?ml|package\.json|\.env(\..+)?|Makefile""").matches(file.substringAfterLast('/')) }
-        call.respond(RepositoryMessage(url, name, chosen, branches, found.map { it.toMessage() }, files))
+        val files = app.git.files(url, sha)
+        val compose = files.filter { file -> file.count { it == '/' } < 3 && Regex("""(compose|docker-compose)\.ya?ml""").matches(file.substringAfterLast('/')) }.take(5).associateWith { publishedPort(app.git.text(url, sha, it)) }
+        val startedByTests = files.filter { Regex("""playwright\.config\.[cm]?[jt]s""").matches(it.substringAfterLast('/')) }.take(5).any { "webServer" in app.git.text(url, sha, it) }
+        call.respond(RepositoryMessage(url, name, chosen, branches, found.map { it.toMessage() }, compose, startedByTests))
     }
     /** Saves a new project in Runner's own folder. */
     post("/setup/project") {
@@ -80,6 +84,10 @@ fun Route.setupRoutes(app: App) {
         })
     }
 }
+
+/** The port of `8080:80` in a Compose file. Ports of databases and brokers say nothing about where the application answers. */
+fun publishedPort(compose: String): Int? = Regex("""(?m)^\s*-\s*["']?(?:[\d.]+:)?(\d{2,5}):(\d{2,5})(?:/tcp)?["']?\s*(?:#.*)?$""").findAll(compose)
+    .firstOrNull { it.groupValues[2] !in setOf("5432", "3306", "6379", "27017", "9092", "5672", "15672", "9200", "1433") }?.groupValues?.get(1)?.toInt()
 
 private fun named(name: String) = Device(name, name, "", "name", true)
 

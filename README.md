@@ -109,7 +109,7 @@ coverage_links:                    # for tests whose page cannot be read from th
 - `results` is where the JUnit XML files appear. Playwright does not need it either.
 - `artifacts` is a folder or pattern with screenshots. A file belongs to the test whose method name is in its path.
 
-**Marks.** The Tests page lists every test with its last runs. Mark one as flaky or as a known failure there or in a report. With `cause`, a known failure counts only while its error starts with that text. Another error is New.
+**Marks.** The Tests page lists every test with its last runs. Mark one as flaky or as a known failure there or in a report, or choose several and run only those. With `cause`, a known failure counts only while its error starts with that text. Another error is New.
 
 **Runs that did not finish** are never green. When fewer tests ran than expected, the report says how many. Runner compares with the last run of the same test code, or with what Playwright says. After a change of the test code a drop is only mentioned, because tests may have been removed.
 

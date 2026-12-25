@@ -3,11 +3,11 @@ import { useState } from 'react';
 import { api } from '../../api/client';
 import type { FailureLabel, Run, TestResult } from '../../api/types';
 import { MarkSelect } from '../../components/MarkSelect';
-import { KIND, LABEL } from '../../components/runText';
+import { KIND, LABEL, withoutRound } from '../../components/runText';
 import { Chip, Problem, Table } from '../../components/ui';
 import { useStartRun } from '../../run/useStartRun';
 import { BugReportDialog } from './BugReportDialog';
-import { alike, causes } from './causes';
+import { alike, causes, shortCause } from './causes';
 
 const ORDER: FailureLabel[] = ['NEW', 'FLAKY', 'KNOWN'];
 const isPicture = (path: string) => /\.(png|jpe?g|webp)$/i.test(path);
@@ -38,7 +38,7 @@ export function Failures({ run, results }: { run: Run; results: TestResult[] }) 
           return [
             <tr key={f.name}>
               <th scope="row"><button type="button" className="link mono" aria-expanded={open === f.name} onClick={() => setOpen(open === f.name ? null : f.name)}>{f.name}</button></th>
-              <td>{f.cause}</td><td>{f.kind && KIND[f.kind]}</td><td><Chip tone={tone}>{text}</Chip></td>
+              <td title={f.cause ?? undefined}>{shortCause(f.cause)}</td><td>{f.kind && KIND[f.kind]}</td><td><Chip tone={tone}>{text}</Chip></td>
               <td className="end"><button type="button" className="secondary small" aria-label={`Bug report for ${f.name}`} onClick={() => setReporting(f.name)}>Bug report</button></td>
             </tr>,
             open === f.name && <tr key={`${f.name} details`}><td colSpan={5}><Details run={run} failure={f} /></td></tr>,
@@ -75,7 +75,7 @@ function Details({ run, failure: f }: { run: Run; failure: TestResult }) {
         <button type="button" className="secondary small" disabled={again.pending} onClick={() => again.start((confirmed) => api.repeat(run.id, { names: [f.name] }, confirmed))}>Repeat this test</button>
         <Stability test={f.name} run={run.id} again={again} />
         {traces.length > 0 && <button type="button" className="secondary small" disabled={trace.isPending} onClick={() => trace.mutate(traces.at(-1)!)}>{trace.isPending ? 'Opening trace…' : 'Open trace'}</button>}
-        <MarkSelect test={f.name} cause={f.cause} onSaved={() => relabel.mutate()} />
+        <MarkSelect test={run.times > 1 ? withoutRound(f.name) : f.name} cause={f.cause} {...(run.times > 1 && run.reason ? { note: run.reason } : {})} onSaved={() => relabel.mutate()} />
       </div>
       {trace.isPending && <p className="quiet">The first time, Runner downloads Playwright's trace viewer.</p>}
       {(trace.error ?? relabel.error) && <Problem error={trace.error ?? relabel.error} />}

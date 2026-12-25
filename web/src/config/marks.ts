@@ -2,10 +2,13 @@ import { appendTo, removeIn } from './editYaml';
 import { readConfig, type Mark, type ProjectConfig } from './readConfig';
 
 export type MarkKind = 'auto' | 'flaky' | 'known';
+/** A mark without a Playwright project is for the test in all of them, as on the server. */
+const plain = (name: string) => name.replace(/^\[[^\]]*] › /, '');
+const isAbout = (mark: string, test: string) => mark === test || mark === plain(test) || (!test.startsWith('[') && plain(mark) === test);
 export const markOf = (config: ProjectConfig | null, test: string): { kind: MarkKind; mark?: Mark } => {
-  const known = config?.knownFailures.find((m) => m.test === test);
+  const known = config?.knownFailures.find((m) => isAbout(m.test, test));
   if (known) return { kind: 'known', mark: known };
-  const flaky = config?.flakyTests.find((m) => m.test === test);
+  const flaky = config?.flakyTests.find((m) => isAbout(m.test, test));
   return flaky ? { kind: 'flaky', mark: flaky } : { kind: 'auto' };
 };
 
@@ -13,7 +16,7 @@ function removeFrom(text: string, section: string, found: number[]): string {
   // From the end, so that the places of the others stay right.
   return [...found].reverse().reduce((now, i) => removeIn(now, [section, i]), text);
 }
-const places = (list: { test: string }[], test: string) => list.flatMap((m, i) => (m.test === test ? [i] : []));
+const places = (list: { test: string }[], test: string) => list.flatMap((m, i) => (isAbout(m.test, test) ? [i] : []));
 
 /** The file with this mark on the test. A test has one mark at most. */
 export function setMark(text: string, test: string, kind: MarkKind, details: { cause?: string; note?: string } = {}): string {

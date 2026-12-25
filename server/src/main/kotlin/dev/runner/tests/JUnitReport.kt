@@ -40,12 +40,13 @@ object JUnitReport {
     private val PLACE = Regex("""^\S+:\d+:\d+ .*""")
     private val ERROR_LINE = Regex("""^\s*(\w*Error: .+|Test timeout of .+)""")
 
-    fun read(files: List<Path>): List<TestResult> {
+    /** [withProject]: name the Playwright project also when all results are from one, because it was chosen for this run. */
+    fun read(files: List<Path>, withProject: Boolean = false): List<TestResult> {
         val found = files.flatMap(::readFile)
-        val repeated = found.groupingBy { it.second.name }.eachCount().filterValues { it > 1 }.keys
+        val named = withProject || found.mapNotNull { it.first }.distinct().size > 1
         val seen = mutableMapOf<String, Int>()
         return found.map { (project, result) ->
-            val name = if (result.name in repeated && project != null) "[$project] › ${result.name}" else result.name
+            val name = if (named && project != null) "[$project] › ${result.name}" else result.name
             val count = seen.merge(name, 1, Int::plus)!!
             result.copy(name = if (count == 1) name else "$name #$count")
         }

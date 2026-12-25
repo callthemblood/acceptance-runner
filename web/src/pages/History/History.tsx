@@ -61,7 +61,9 @@ function Row({ run }: { run: Run }) {
       <td style={{ minWidth: 180 }}>{c
         ? <><div className="bar" aria-hidden="true">{part(c.passed, 'good')}{part(c.known + c.flaky, 'known')}{part(c.new, 'bad')}{part(c.skipped, 'skipped')}</div><span className="quiet">{c.passed} of {total(c)} passed</span></>
         : run.reason}</td>
-      <td>{c && (run.status === 'PASSED' || run.status === 'FAILED')
+      <td>{run.times > 1 && (run.status === 'PASSED' || run.status === 'FAILED')
+        ? <Chip tone={tone}>{run.status === 'PASSED' ? 'Stable' : c && c.flaky > 0 ? 'Flaky' : 'Broken'}</Chip>
+        : c && (run.status === 'PASSED' || run.status === 'FAILED')
         ? <Chip tone={c.new > 0 ? 'bad' : 'good'}>{c.new > 0 ? `${c.new} new` : 'None new'}</Chip>
         : <Chip tone={tone}>{status}</Chip>}</td>
       <td>{run.finishedAt && duration((Date.parse(run.finishedAt) - Date.parse(run.createdAt)) / 1000)}</td>
@@ -77,7 +79,7 @@ const Result = ({ status }: { status: TestStatus | null }) => status === null
 
 function Changes({ runs }: { runs: Run[] }) {
   // A run that did not finish would show all its missing tests as changes.
-  const whole = (r: Run) => r.counts !== null && r.expectedTests === null && (r.status === 'PASSED' || r.status === 'FAILED');
+  const whole = (r: Run) => r.counts !== null && r.expectedTests === null && r.times === 1 && (r.status === 'PASSED' || r.status === 'FAILED');
   const after = runs.find(whole);
   const before = runs.find((r) => whole(r) && after && r.id < after.id && r.testsFolder === after.testsFolder);
   const { data } = useQuery({ queryKey: ['compare', before?.id, after?.id], queryFn: () => api.compare(before!.id, after!.id), enabled: Boolean(before && after) });
