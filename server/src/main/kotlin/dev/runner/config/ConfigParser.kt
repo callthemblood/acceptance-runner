@@ -1,0 +1,188 @@
+package dev.runner.config
+
+import com.charleskorn.kaml.EmptyYamlDocumentException
+import com.charleskorn.kaml.Yaml
+import com.charleskorn.kaml.YamlException
+import com.charleskorn.kaml.YamlList
+import com.charleskorn.kaml.YamlMap
+import com.charleskorn.kaml.YamlNode
+import com.charleskorn.kaml.YamlNull
+import com.charleskorn.kaml.YamlScalar
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+
+val FRAMEWORKS = listOf("selenium", "playwright")
+
+object ConfigParser {
+    fun parse(text: String): ParseResult {
+        val root = try {
+            Yaml.default.parseToYamlNode(text)
+        } catch (_: EmptyYamlDocumentException) {
+            return ParseResult.Invalid(listOf(ConfigError(null, "", "The file is empty.")))
+        } catch (e: YamlException) {
+            return ParseResult.Invalid(listOf(ConfigError(e.line, "", e.message)))
+        }
+        if (root !is YamlMap) return ParseResult.Invalid(listOf(ConfigError(root.location.line, "", "The file must start with project, repos and folders.")))
+        val errors = mutableListOf<ConfigError>()
+        val config = Section(root, "", errors).project()
+        return if (errors.isEmpty()) ParseResult.Ok(config) else ParseResult.Invalid(errors)
+    }
+}
+
+private val NAME = Regex("[A-Za-z0-9_-][A-Za-z0-9._-]*")
+private val VARIABLE = Regex("[A-Za-z_][A-Za-z0-9_]*")
+
+private fun Section.project(): ProjectConfig {
+    val project = required("project")
+    val repos = sections("repos") { RepoConfig(repoUrl(), branch()) }
+    val folders = sections("folders") { folder(repos.keys) }
+    val environments = sections("environments") { environment(folders.keys) }
+    val known = items("known_failures") { KnownFailure(required("test"), required("cause")) }
+    ignore("release")
+    reportUnknown()
+    return ProjectConfig(project, repos, folders, environments, known)
+}
+
+private fun Section.repoUrl(): String = required("url").also {
+    if (it.startsWith("-") || it.any { c -> c.isWhitespace() || c.isISOControl() }) error("url", "Repository address is not valid.")
+}
+
+private fun Section.branch(): String = required("branch").also {
+    if (it.startsWith("-")) error("branch", "Branch name is not valid.")
+}
+
+private fun Section.folder(repos: Set<String>): FolderConfig {
+    val repo = required("repo")
+    if (repo.isNotEmpty() && repo !in repos) error("repo", "Repository \"$repo\" is not defined in repos.")
+    val path = inside("path") ?: "/"
+    val use = when (val value = required("use")) {
+        "app" -> FolderUse.APP
+        "tests" -> FolderUse.TESTS
+        else -> FolderUse.APP.also { if (value.isNotEmpty()) error("use", "Use must be app or tests.") }
+    }
+    val start = when (text("start")) {
+        null, "environment" -> StartMode.ENVIRONMENT
+        "by-tests" -> StartMode.BY_TESTS
+        else -> StartMode.ENVIRONMENT.also { error("start", "Start must be environment or by-tests.") }
+    }
+    val tests = use == FolderUse.TESTS
+    val framework = if (tests) required("framework") else text("framework")
+    if (!framework.isNullOrEmpty() && framework !in FRAMEWORKS) error("framework", "Framework must be one of: ${FRAMEWORKS.joinToString()}.")
+    return FolderConfig(
+        repo = repo, path = path, use = use, build = text("build"), start = start, pages = text("pages"),
+        framework = framework, install = text("install"), run = if (tests) required("run") else text("run"),
+        results = inside("results"), artifacts = inside("artifacts"), pageObjects = inside("page_objects"),
+        envFile = text("env_file"), secrets = secrets(),
+    )
+}
+
+private fun Section.environment(folders: Set<String>): EnvironmentConfig {
+    val folder = text("folder")
+    if (folder != null && folder !in folders) error("folder", "Folder \"$folder\" is not defined in folders.")
+    val start = text("start")
+    val url = address("url")
+    if (start == null && url == null) errorHere("An environment needs a start command or a url.")
+    val timeout = text("timeout")?.let { value ->
+        Duration.parseOrNull(value)?.takeIf { it.isPositive() && it.isFinite() }
+            ?: 10.minutes.also { error("timeout", "Timeout must be a time such as 90s or 10m.") }
+    }
+    return EnvironmentConfig(
+        folder = folder, start = start, stop = text("stop"), ready = address("ready"), timeout = timeout ?: 10.minutes,
+        url = url, confirm = flag("confirm"), envFile = text("env_file"), secrets = secrets(),
+    )
+}
+
+private fun Section.address(field: String): String? = text(field)?.also {
+    if (!it.startsWith("http://") && !it.startsWith("https://") || runCatching { java.net.URI(it).host }.getOrNull() == null) {
+        error(field, "Address must start with http:// or https://.")
+    }
+}
+
+private fun Section.secrets(): List<String> = texts("secrets").onEach {
+    if (!VARIABLE.matches(it)) error("secrets", "List the names of variables here, not their values.")
+}
+
+/** A path or a pattern below the folder. A leading slash means the folder itself. */
+private fun Section.inside(field: String): String? = text(field)?.let { value ->
+    if (value.split('/', '\\').any { it == ".." }) error(field, "Path must stay inside the repository.")
+    value.trim('/').removePrefix("./").ifEmpty { "/" }
+}
+
+/** One map of the file. Remembers which fields were read, so that a mistyped name is an error. */
+private class Section(private val node: YamlMap, private val name: String, private val errors: MutableList<ConfigError>, private val keyLine: Int = node.location.line) {
+    private val known = mutableSetOf<String>()
+
+    private fun path(field: String) = if (name.isEmpty()) field else "$name.$field"
+    private fun entry(field: String) = node.entries.entries.firstOrNull { it.key.content == field }
+    private fun value(field: String): YamlNode? {
+        known += field
+        return entry(field)?.value?.takeIf { it !is YamlNull }
+    }
+
+    fun error(field: String, message: String) {
+        errors += ConfigError(entry(field)?.key?.location?.line ?: keyLine, path(field), message)
+    }
+    fun errorHere(message: String) { errors += ConfigError(keyLine, name, message) }
+    fun ignore(field: String) { known += field }
+
+    fun text(field: String): String? = when (val value = value(field)) {
+        null -> null
+        is YamlScalar -> value.content.trim().ifEmpty { null }
+        else -> null.also { error(field, "\"$field\" must be text.") }
+    }
+
+    fun required(field: String): String {
+        val before = errors.size
+        val value = text(field)
+        if (value == null && errors.size == before) error(field, "\"$field\" is required.")
+        return value.orEmpty()
+    }
+
+    fun flag(field: String): Boolean = when (text(field)) {
+        null, "false" -> false
+        "true" -> true
+        else -> false.also { error(field, "\"$field\" must be true or false.") }
+    }
+
+    fun texts(field: String): List<String> = when (val value = value(field)) {
+        null -> emptyList()
+        is YamlList -> value.items.mapNotNull { (it as? YamlScalar)?.content }.also { if (it.size != value.items.size) error(field, "\"$field\" must be a list of names.") }
+        else -> emptyList<String>().also { error(field, "\"$field\" must be a list.") }
+    }
+
+    fun <T> sections(field: String, read: Section.() -> T): Map<String, T> {
+        val map = when (val value = value(field)) {
+            null -> return emptyMap()
+            is YamlMap -> value
+            else -> return emptyMap<String, T>().also { error(field, "\"$field\" must be a list of names with settings.") }
+        }
+        return map.entries.entries.mapNotNull { (key, value) ->
+            val at = "${path(field)}.${key.content}"
+            // Names become folders on disk and parts of variable names.
+            if (!NAME.matches(key.content)) { errors += ConfigError(key.location.line, at, "Use letters, digits, dots, - and _ in names."); return@mapNotNull null }
+            if (value !is YamlMap) { errors += ConfigError(key.location.line, at, "\"${key.content}\" needs settings."); return@mapNotNull null }
+            val section = Section(value, at, errors, key.location.line)
+            key.content to section.read().also { section.reportUnknown() }
+        }.toMap()
+    }
+
+    fun <T> items(field: String, read: Section.() -> T): List<T> {
+        val list = when (val value = value(field)) {
+            null -> return emptyList()
+            is YamlList -> value
+            else -> return emptyList<T>().also { error(field, "\"$field\" must be a list.") }
+        }
+        return list.items.mapIndexedNotNull { i, item ->
+            val at = "${path(field)}.$i"
+            if (item !is YamlMap) { errors += ConfigError(item.location.line, at, "Item ${i + 1} needs settings."); return@mapIndexedNotNull null }
+            val section = Section(item, at, errors)
+            section.read().also { section.reportUnknown() }
+        }
+    }
+
+    fun reportUnknown() {
+        for (key in node.entries.keys) if (key.content !in known) {
+            errors += ConfigError(key.location.line, path(key.content), "Unknown field \"${key.content}\".")
+        }
+    }
+}
