@@ -9,9 +9,11 @@ import { Tile, Tiles } from '../../components/tiles';
 import { useConfig, useProject } from '../../project/ProjectContext';
 import { useStartRun } from '../../run/useStartRun';
 import { BugReportDialog } from './BugReportDialog';
+import { Changes } from './Changes';
 import { Failures } from './Failures';
 import { Log } from './Log';
 import { ConfigTiles, PageTiles, ResultTiles, SlowLists, SpeedTiles, useStats } from './Report';
+import { ShareDialog } from './ShareDialog';
 import { useRunEvents } from './useRunEvents';
 
 export function RunPage() {
@@ -40,7 +42,9 @@ function Details({ run }: { run: Run }) {
   const stats = useStats(run, !active && run.counts !== null);
   const { config } = useConfig();
   const again = useStartRun(run.projectId);
-  const [reporting, setReporting] = useState(false);
+  const [dialog, setDialog] = useState<'bug' | 'share' | null>(null);
+  const [tab, setTab] = useState<'overview' | 'performance' | 'log'>('overview');
+  const { project } = useProject();
   const failed = run.counts ? run.counts.new + run.counts.known + run.counts.flaky : 0;
   const [status, tone] = STATUS[run.status];
   const branches = [...new Set(run.refs.map((r) => `${r.folder}: ${r.branch}${r.sha ? ` (${r.sha.slice(0, 7)})` : ''}`))];
@@ -56,7 +60,8 @@ function Details({ run }: { run: Run }) {
           <div className="row">
             {failed > 0 && <button type="button" disabled={again.pending} onClick={() => again.start((confirmed) => api.repeat(run.id, { failed: true }, confirmed))}>Repeat {failed} failed</button>}
             <button type="button" className="secondary" disabled={again.pending} onClick={() => again.start((confirmed) => api.repeat(run.id, {}, confirmed))}>Repeat run</button>
-            {failed > 0 && <button type="button" className="secondary" onClick={() => setReporting(true)}>Bug report</button>}
+            {failed > 0 && <button type="button" className="secondary" onClick={() => setDialog('bug')}>Bug report</button>}
+            {run.counts && <button type="button" className="secondary" onClick={() => setDialog('share')}>Share</button>}
           </div>
         )}
         {active && <button type="button" className="danger" disabled={stop.isPending || stop.isSuccess} onClick={() => setStopping(true)}>{stop.isSuccess ? 'Stopping…' : 'Stop'}</button>}
@@ -72,16 +77,26 @@ function Details({ run }: { run: Run }) {
         })}
       </ol>
       {again.notice}{again.dialog}
-      {active ? progress && <Live progress={progress} /> : (
+      {!active && (
+        <div className="tabs" role="tablist" aria-label="Report">
+          {([['overview', 'Overview'], ...(stats ? [['performance', 'Performance'] as const] : []), ['log', 'Log']] as const).map(([key, name]) => <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>{name}</button>)}
+        </div>
+      )}
+      {active && progress && <Live progress={progress} />}
+      {!active && tab === 'overview' && (
         <div className="report-groups">
           <ConfigTiles run={run} stats={stats} />
           {run.counts && <ResultTiles run={run} counts={run.counts} stats={stats} />}
           {results && <Failures run={run} results={results} />}
-          {stats && <><SpeedTiles stats={stats} /><PageTiles stats={stats} framework={config?.folders[run.testsFolder]?.framework} /><SlowLists stats={stats} /></>}
+          {(run.counts?.new ?? 0) > 0 && run.times === 1 && <Changes run={run} />}
         </div>
       )}
-      {reporting && <BugReportDialog run={run.id} onClose={() => setReporting(false)} />}
-      <section className="stack"><h2>Log</h2><Log id={run.id} source={source} onSource={setSource} events={events} /></section>
+      {!active && tab === 'performance' && stats && (
+        <div className="report-groups"><SpeedTiles stats={stats} /><PageTiles stats={stats} framework={config?.folders[run.testsFolder]?.framework} /><SlowLists stats={stats} /></div>
+      )}
+      {dialog === 'bug' && <BugReportDialog run={run.id} onClose={() => setDialog(null)} />}
+      {dialog === 'share' && results && <ShareDialog project={project.name} run={run} results={results} onClose={() => setDialog(null)} />}
+      {(active || tab === 'log') && <section className="stack" aria-label="Log of the run"><Log id={run.id} source={source} onSource={setSource} events={events} /></section>}
       {stopping && (
         <Dialog title={`Stop run ${run.id}?`} onClose={() => setStopping(false)}
           actions={<button type="button" className="danger" onClick={() => { setStopping(false); stop.mutate(); }}>Stop run</button>}>

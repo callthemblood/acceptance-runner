@@ -28,6 +28,7 @@ export interface RunRequest {
   testsFolder: string;
   environment: string | null;
   selection: Selection;
+  target: string | null;
   confirmed: boolean;
 }
 export type FailureKind = 'NETWORK' | 'ELEMENT' | 'TIMEOUT' | 'ASSERTION' | 'BROWSER' | 'OTHER';
@@ -53,6 +54,10 @@ export interface Run {
   /** Why the run exists when nobody pressed Start: a saved run or a repeat. */
   origin: string | null;
   averageSeconds: number | null;
+  /** The device or browser that was chosen for the run. */
+  target: string | null;
+  /** How often each chosen test ran. More than once is a check of stability. */
+  times: number;
 }
 export interface TestResult {
   name: string;
@@ -91,11 +96,22 @@ export interface FailureReport {
 }
 export interface BugReport { run: number; facts: Fact[]; failures: FailureReport[] }
 
+export interface Commit { sha: string; author: string; at: string; title: string }
+/** What changed in the code since the last run where everything passed. */
+export interface Changes { since: number | null; sinceAt: string | null; folders: { folder: string; app: boolean; commits: Commit[]; more: boolean; web: string | null }[] }
+
+export interface Device { name: string; id: string; platform: string; kind: 'phone' | 'emulator' | 'simulator' | 'name'; ready: boolean; note: string | null }
+export interface Targets { kind: 'device' | 'project' | 'name'; options: Device[] }
+export type CheckStatus = 'OK' | 'WARN' | 'FAIL';
+export interface Check { group: string; name: string; status: CheckStatus; text: string; fix: string | null; action: string | null }
+/** A repository that is not part of a project yet. */
+export interface FoundRepository { url: string; name: string; branch: string; branches: string[]; folders: FolderSuggestion[]; files: string[] }
+
 export interface HistoryOutcome { status: TestStatus; label: FailureLabel | null; seconds: number }
 export interface TestHistory { name: string; outcomes: (HistoryOutcome | null)[]; passRate: number | null; averageSeconds: number | null; lastCause: string | null }
 export interface TestsHistory { runs: { id: number; status: RunStatus; createdAt: string; branch: string | null }[]; tests: TestHistory[] }
 
-export interface PresetInfo { name: string; tests: string; environment: string | null; branches: Record<string, string>; schedule: string | null; days: string[]; next: string | null }
+export interface PresetInfo { name: string; tests: string; environment: string | null; branches: Record<string, string>; target: string | null; schedule: string | null; days: string[]; next: string | null }
 
 export interface CoveredPage { folder: string; path: string; name: string; elements: { id: string; tests: string[] }[]; tests: { name: string; via: string }[] }
 export interface CoverageState {

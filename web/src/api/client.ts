@@ -1,5 +1,5 @@
 import type {
-  Branch, BugReport, ConfigFile, CoverageState, FlakyTest, FolderSuggestion, LogPart, LogSource, PresetInfo, Project, ResultChange, Run, RunFilter, RunRequest, RunStats, TestResult, TestsHistory,
+  Branch, BugReport, Changes, Check, ConfigFile, CoverageState, FlakyTest, FoundRepository, FolderSuggestion, LogPart, LogSource, PresetInfo, Project, ResultChange, Run, RunFilter, RunRequest, RunStats, Targets, TestResult, TestsHistory,
 } from './types';
 
 export class ApiError extends Error {
@@ -55,7 +55,14 @@ export const api = {
   bugReport: (id: number, test?: string) => request<BugReport>('GET', `/runs/${id}/bug-report${query({ test })}`),
   relabel: (id: number) => request<Run>('POST', `/runs/${id}/relabel`, {}),
   /** Runs again on the same commits: only failures, only these tests, or everything. */
-  repeat: (id: number, what: { failed?: boolean; names?: string[] }, confirmed: boolean) => request<Run>('POST', `/runs/${id}/repeat`, { ...what, confirmed }),
+  repeat: (id: number, what: { failed?: boolean; names?: string[]; times?: number }, confirmed: boolean) => request<Run>('POST', `/runs/${id}/repeat`, { ...what, confirmed }),
+  changes: (id: number) => request<Changes>('GET', `/runs/${id}/changes`),
+  reportUrl: (id: number) => `/api/runs/${id}/report.html`,
+  targets: (project: number, tests: string, branch: string) => request<Targets>('GET', `/projects/${project}/targets${query({ tests, branch })}`),
+  check: (project: number) => request<Check[]>('GET', `/projects/${project}/check`),
+  installAppium: () => request<void>('POST', '/mobile/install', {}),
+  lookAt: (url: string, branch?: string) => request<FoundRepository>('POST', '/setup/repository', { url, ...(branch ? { branch } : {}) }),
+  createProject: (name: string, text: string) => request<Project>('POST', '/setup/project', { name, text }),
   openTrace: (id: number, path: string) => request<void>('POST', `/runs/${id}/trace`, { path }),
   tests: (project: number, folder?: string) => request<TestsHistory>('GET', `/projects/${project}/tests${query({ tests: folder })}`),
   presets: (project: number) => request<PresetInfo[]>('GET', `/projects/${project}/presets`),

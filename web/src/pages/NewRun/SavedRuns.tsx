@@ -23,7 +23,7 @@ export function SavedRuns({ project, config, starter }: { project: number; confi
         {presets.map((p) => (
           <tr key={p.name}>
             <th scope="row"><b>{p.name}</b></th>
-            <td>{p.tests}{p.environment && `, ${p.environment}`}{Object.entries(p.branches).map(([folder, branch]) => <span key={folder}><br /><span className="mono quiet">{folder}: {branch}</span></span>)}</td>
+            <td>{p.tests}{p.environment && `, ${p.environment}`}{p.target && `, ${p.target}`}{Object.entries(p.branches).map(([folder, branch]) => <span key={folder}><br /><span className="mono quiet">{folder}: {branch}</span></span>)}</td>
             <td>{time(p.schedule, p.days)}{p.next && <><br /><span className="quiet">Next: {when(p.next)}</span></>}</td>
             <td className="end"><span className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
               <button type="button" className="secondary small" disabled={edit.isPending} aria-label={`Delete ${p.name}`} onClick={() => edit.mutate((text) => removePreset(text, p.name))}>Delete</button>
@@ -40,14 +40,14 @@ export function SavedRuns({ project, config, starter }: { project: number; confi
 }
 
 /** Keeps what is chosen on the page under a name, with a time if it should start by itself. */
-export function SaveRun({ setup, taken, scheduled, onClose }: { setup: { tests: string; environment: string | null; branches: Record<string, string> }; taken: string[]; scheduled: boolean; onClose: () => void }) {
+export function SaveRun({ setup, taken, scheduled, onClose }: { setup: { tests: string; environment: string | null; branches: Record<string, string>; target: string | null }; taken: string[]; scheduled: boolean; onClose: () => void }) {
   const edit = useConfigEdit();
   const [name, setName] = useState('');
   const [at, setAt] = useState('');
   const [days, setDays] = useState<string[]>(DAYS);
   const used = taken.includes(name.trim());
   const save = () => edit.mutate((text) => append(text, 'presets', {
-    name: name.trim(), tests: setup.tests, ...(setup.environment ? { environment: setup.environment } : {}), branches: setup.branches,
+    name: name.trim(), tests: setup.tests, ...(setup.environment ? { environment: setup.environment } : {}), branches: setup.branches, ...(setup.target ? { target: setup.target } : {}),
     ...(at ? { schedule: at, ...(days.length < 7 ? { days } : {}) } : {}),
   }), { onSuccess: onClose });
   return (

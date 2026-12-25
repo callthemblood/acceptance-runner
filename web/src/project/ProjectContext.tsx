@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import type { Project } from '../api/types';
 import { Problem } from '../components/ui';
 import { readConfig } from '../config/readConfig';
-import { AddProject } from './AddProject';
+import { NewProject } from '../pages/Setup/NewProject';
 
 interface Current { projects: Project[]; project: Project; choose: (id: number) => void }
 const Context = createContext<Current | null>(null);
@@ -23,7 +23,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   }, [projects, id]);
   if (error) return <main><Problem error={error} /></main>;
   if (!projects) return <main><p className="quiet">Loading…</p></main>;
-  if (!value) return <main><h1>Runner</h1><AddProject /></main>;
+  if (!value) return <main><NewProject choose={(next) => { setId(next); try { localStorage.setItem(KEY, String(next)); } catch { /* only a convenience */ } }} /></main>;
   return <Context value={value}>{children}</Context>;
 }
 

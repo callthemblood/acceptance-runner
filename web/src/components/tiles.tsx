@@ -2,15 +2,15 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { HistoryOutcome } from '../api/types';
 
-/** Facts and numbers side by side, all of one size. */
+/** Facts and numbers side by side. Every tile has the same size, and six fill a row, so that rows line up on every page. */
 export const Tiles = ({ label, children }: { label: string; children: ReactNode }) => <dl className="tiles" aria-label={label}>{children}</dl>;
 
 export function Tile({ name, value, note, tone, mono }: { name: string; value: ReactNode; note?: ReactNode; tone?: 'good' | 'bad' | 'known' | undefined; mono?: boolean }) {
-  const long = typeof value === 'string' && (value.length > 9 || /\S{9,}/.test(value));
+  const size = typeof value === 'string' && value.length > 9 ? (value.length > 24 ? 'longer' : 'long') : '';
   return (
     <div className={`tile ${tone ?? ''}`}>
-      <dt>{name}</dt>
-      <dd><span className={`value ${long ? 'long' : ''} ${mono ? 'mono' : ''}`}>{value}</span>{note && <span className="note">{note}</span>}</dd>
+      <dt title={name}>{name}</dt>
+      <dd><span className={`value ${size} ${mono ? 'mono' : ''}`} title={typeof value === 'string' ? value : undefined}>{value}</span><span className="note" title={typeof note === 'string' ? note : undefined}>{note}</span></dd>
     </div>
   );
 }

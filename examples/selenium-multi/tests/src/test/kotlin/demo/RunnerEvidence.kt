@@ -70,9 +70,14 @@ class RunnerEvidence : WebDriverListener {
             }
         }
         val capabilities = (driver as? HasCapabilities)?.capabilities
+        fun capability(vararg names: String) = names.firstNotNullOfOrNull { name -> capabilities?.getCapability(name)?.toString()?.ifEmpty { null } }
+        // An application on a phone has no browser. The system and the device say more there.
+        val phone = capability("appium:platformVersion", "platformVersion")
         val evidence = mapOf(
-            "browser" to capabilities?.let { "${it.browserName.replaceFirstChar(Char::uppercase)} ${it.browserVersion.substringBefore('.')}" }, "platform" to capabilities?.platformName?.toString()?.lowercase()?.let { if (it == "mac") "macOS" else it.replaceFirstChar(Char::uppercase) },
-            "viewport" to driver.manage().window().size.let { "${it.width} × ${it.height}" }, "url" to runCatching { driver.currentUrl }.getOrNull(),
+            "browser" to capabilities?.browserName?.ifEmpty { null }?.let { "${it.replaceFirstChar(Char::uppercase)} ${capabilities.browserVersion.substringBefore('.')}".trim() },
+            "platform" to if (phone != null) listOfNotNull("${if ("${capability("platformName")}".equals("ios", ignoreCase = true)) "iOS" else "Android"} $phone", capability("appium:deviceModel", "deviceModel")).joinToString(", ")
+                else capabilities?.platformName?.toString()?.lowercase()?.let { if (it == "mac") "macOS" else it.replaceFirstChar(Char::uppercase) },
+            "viewport" to runCatching { driver.manage().window().size.let { "${it.width} × ${it.height}" } }.getOrNull(), "url" to runCatching { driver.currentUrl }.getOrNull().takeIf { phone == null || it?.startsWith("http") == true },
             "steps" to steps, "pages" to pages, "failedRequests" to failed, "requests" to mapOf("all" to requests.size, "api" to types.values.count { it == "Fetch" || it == "XHR" }),
         )
         val test = "${context.requiredTestClass.name}.${context.requiredTestMethod.name}"

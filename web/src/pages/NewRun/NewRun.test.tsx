@@ -13,7 +13,7 @@ test('several repositories: each one has its own branch', async () => {
   await user.click(screen.getByRole('button', { name: 'Start run' }));
   await waitFor(() => expect(started(sent)).toEqual([{
     projectId: 1, refs: { api: 'develop', web: 'fix/filters', e2e: 'main' }, testsFolder: 'e2e',
-    environment: 'local', selection: { type: 'all' }, confirmed: false,
+    environment: 'local', selection: { type: 'all' }, target: null, confirmed: false,
   }]));
 });
 
@@ -62,7 +62,7 @@ test('a shared environment asks before the run', async () => {
   const dialog = await screen.findByRole('dialog', { name: 'Run against staging?' });
   expect(started(sent)).toHaveLength(0);
   await user.click(within(dialog).getByRole('button', { name: 'Run tests' }));
-  await waitFor(() => expect(started(sent)[0]).toMatchObject({ environment: 'staging', confirmed: true }));
+  await waitFor(() => expect(started(sent)[0]).toMatchObject({ environment: 'staging', target: null, confirmed: true }));
 });
 
 test('only the failures of the last run can be run again', async () => {
@@ -113,4 +113,13 @@ test('a run is saved with a time, and started by its name', async () => {
   expect(screen.getByRole('row', { name: /Quick.*02:00, mon/ })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Start Quick' }));
   await waitFor(() => expect(sent.at(-1)).toEqual({ method: 'POST', path: '/api/projects/1/presets/start', body: { name: 'Quick', confirmed: false } }));
+});
+
+test('a device is chosen from those of this computer', async () => {
+  const device = (name: string, ready: boolean) => ({ name, id: name, platform: 'android', kind: 'emulator', ready, note: null });
+  const sent = fakeApi({}, http.get('/api/projects/:id/targets', () => HttpResponse.json({ kind: 'device', options: [device('Pixel 8', true), device('Tablet', false)] })));
+  const user = openApp('/');
+  await pick(user, 'Device', 'Tablet (off)');
+  await user.click(screen.getByRole('button', { name: 'Start run' }));
+  await waitFor(() => expect(sent.find((s) => s.path === '/api/runs')?.body).toMatchObject({ target: 'Tablet' }));
 });

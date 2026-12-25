@@ -10,17 +10,16 @@ const containers = () => execFileSync('docker', ['ps', '-a', '--format', '{{.Nam
 
 /** Opens a project, and adds it when Runner does not have it yet. */
 async function openProject(page: Page, name: string, path: string) {
-  await page.goto('/configuration');
+  await page.goto('/new-project');
   const project = page.getByRole('combobox', { name: 'Project' });
-  const add = page.getByRole('button', { name: 'Add a project' });
-  const another = page.getByText('Add another project');
-  await expect(add.or(another).first()).toBeVisible();
+  const own = page.getByText('I already have a runner.yaml');
+  await expect(own).toBeVisible();
   if (await project.isVisible()) {
     if ((await project.getByRole('option').allTextContents()).includes(name)) return void await project.selectOption(name);
-    await another.click();
   }
+  await own.click();
   await page.getByLabel('Path to runner.yaml').fill(path);
-  await add.click();
+  await page.getByRole('button', { name: 'Add a project' }).click();
   await expect(project.getByRole('option', { name })).toBeAttached();
   await project.selectOption(name);
 }
@@ -66,8 +65,9 @@ test.describe('two repositories, Selenium and Docker Compose', () => {
     await expect(page.getByRole('table', { name: 'Runs' }).getByRole('row').nth(1)).toContainText('3 of 3 passed');
     await page.getByRole('table', { name: 'Runs' }).getByRole('link', { name: /^Report of run/ }).first().click();
     // The tests of the example tell Runner what they did.
-    await expect(page.getByLabel('Pages and network')).toContainText('Average page load');
     await expect(page.getByLabel('Configuration', { exact: true })).toContainText('Chrome');
+    await page.getByRole('tab', { name: 'Performance' }).click();
+    await expect(page.getByLabel('Pages and network')).toContainText('3 loads');
     expect(containers()).toEqual([]);
   });
 
@@ -91,41 +91,32 @@ test.describe('two repositories, Selenium and Docker Compose', () => {
 });
 
 test.describe('one repository and Playwright', () => {
-  // A new file, so that everything is set up in the interface.
-  const file = join(examples, 'new/runner.yaml');
+  // Everything is set up in the interface.
+  let file = '';
 
-  test('folders are recognized, saved and run', async ({ page }) => {
-    execFileSync('mkdir', ['-p', join(examples, 'new')]);
-    await openProject(page, 'new', file);
-    await page.getByRole('button', { name: 'Add repository' }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Address').fill(join(examples, 'repos/tracker'));
-    await dialog.getByLabel('Default branch').fill('main');
-    await dialog.getByRole('button', { name: 'Add' }).click();
-    await page.getByRole('button', { name: 'Save' }).click();
-    await page.getByRole('link', { name: 'Set up folders' }).click();
-
-    await page.getByRole('button', { name: 'Scan folders' }).click();
-    await expect(page.getByRole('button', { name: /React/ })).toContainText('Application');
-    await expect(page.getByRole('button', { name: /Playwright/ })).toContainText('Tests');
-    await page.getByRole('button', { name: /React/ }).click();
-    await expect(page.getByLabel('How it starts')).toHaveValue('by-tests');
-    await page.getByLabel('Build command').fill('npm ci && npm run build');
-    await page.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByText('Saved')).toBeVisible();
+  test('a new project goes from an address to a passed run', async ({ page }) => {
+    await page.goto('/new-project');
+    await page.getByLabel('Repository with the tests').fill(join(examples, 'repos/tracker'));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByLabel('Project name').fill('Water');
+    await expect(page.getByRole('radio', { name: /The tests start it/ })).toBeChecked();
+    await page.getByLabel(/Build command/).fill('npm ci && npm run build');
+    await page.getByRole('button', { name: 'Create and check' }).click();
+    await expect(page.getByText('Everything a run needs is here.')).toBeVisible();
+    file = join(process.env.E2E_FOLDER!, 'home/projects/water/runner.yaml');
     expect(readFileSync(file, 'utf8')).toContain('framework: playwright');
 
-    await page.getByRole('link', { name: 'New run' }).click();
+    await page.getByRole('link', { name: 'Set up a run' }).click();
     await startRun(page);
     await expect(status(page, 'Passed')).toBeVisible({ timeout: LONG });
   });
 
   test('a broken application gives one new failure with a screenshot', async ({ page }) => {
-    await openProject(page, 'new', file);
+    await openProject(page, 'Water', file);
     await page.getByRole('link', { name: 'New run' }).click();
     await page.getByRole('combobox', { name: 'Branch of tracker', exact: true }).selectOption('broken');
     await startRun(page);
-    await expectOneFailure(page, /reaches the goal/, /toHaveText/);
+    await expectOneFailure(page, /reaches the goal/, /expected "2 to go", got "Could not save"/);
     await expect(page.getByRole('link', { name: 'trace.zip' })).toBeVisible();
 
     await page.getByRole('main').getByRole('button', { name: 'Bug report' }).first().click();
@@ -133,18 +124,33 @@ test.describe('one repository and Playwright', () => {
     await expect(report).toContainText('Click "water-add"');
     await expect(report).toContainText(/POST .*\/api\/glasses → 500 Internal Server Error/);
     await page.getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByRole('table', { name: 'Code changes' })).toContainText('Break the server');
+
+    await page.getByRole('button', { name: 'Share' }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Download report' }).click();
+    const html = readFileSync(await (await download).path(), 'utf8');
+    expect(html).toContain('Could not save');
+    expect(html).toContain('data:image/png;base64');
+  });
+
+  test('a test that always fails is broken, not flaky', async ({ page }) => {
+    await openProject(page, 'Water', file);
+    await page.getByRole('link', { name: 'Tests', exact: true }).click();
+    await page.getByLabel(/^Check the stability of water.spec.ts › reaches the goal/).selectOption({ label: 'Run 5 times' });
+    await expect(page.getByText('Broken: failed 5 of 5 times on the same commits.')).toBeVisible({ timeout: LONG });
   });
 
   test('only the failed test runs again, and a mark makes it a known failure', async ({ page }) => {
-    await openProject(page, 'new', file);
+    await openProject(page, 'Water', file);
     await page.getByRole('link', { name: 'History' }).click();
-    await page.getByRole('table', { name: 'Runs' }).getByRole('link', { name: /^Report of run/ }).first().click();
+    await page.getByRole('table', { name: 'Runs' }).getByRole('row', { name: /3 of 4 passed/ }).getByRole('link', { name: /^Report of run/ }).click();
     await page.getByRole('button', { name: 'Repeat 1 failed' }).click();
     await expect(page.getByLabel('Results')).toContainText('New failures1', { timeout: LONG });
     await expect(page.getByLabel('Results')).toContainText('Passed0of 1');
 
     await page.getByRole('link', { name: 'Tests', exact: true }).click();
-    await page.getByRole('row', { name: /reaches the goal/ }).getByRole('combobox').selectOption({ label: 'Known failure' });
+    await page.getByRole('row', { name: /reaches the goal/ }).getByRole('combobox', { name: /^Mark/ }).selectOption({ label: 'Known failure' });
     await page.getByRole('button', { name: 'Save' }).click();
     await expect.poll(() => readFileSync(file, 'utf8')).toMatch(/known_failures:[\s\S]*reaches the goal/);
     await page.getByRole('link', { name: 'History' }).click();
@@ -155,7 +161,7 @@ test.describe('one repository and Playwright', () => {
   });
 
   test('coverage shows the page that no test opens', async ({ page }) => {
-    await openProject(page, 'new', file);
+    await openProject(page, 'Water', file);
     await page.getByRole('link', { name: 'Coverage' }).click();
     await page.getByRole('button', { name: /^Scan/ }).click();
     const pages = page.getByRole('table', { name: 'Pages' });
@@ -164,7 +170,7 @@ test.describe('one repository and Playwright', () => {
   });
 
   test('a run is saved and started again', async ({ page }) => {
-    await openProject(page, 'new', file);
+    await openProject(page, 'Water', file);
     await page.getByRole('link', { name: 'New run' }).click();
     await page.getByRole('button', { name: /Save this run/ }).click();
     const dialog = page.getByRole('dialog');

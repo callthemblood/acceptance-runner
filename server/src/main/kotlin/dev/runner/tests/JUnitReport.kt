@@ -1,5 +1,6 @@
 package dev.runner.tests
 
+import dev.runner.evidence.StepText
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import org.xml.sax.SAXException
@@ -112,7 +113,19 @@ object JUnitReport {
         return lines.drop(if (lines.first().contains(" › ")) 1 else 0).joinToString("\n").trimIndent().trim('\n')
     }
 
-    private fun cause(message: String, text: String): String {
+    private val CHECK = Regex("""expect\((?:locator|page|received)\)\.(?:not\.)?\w+\([^)]*\)(?: failed)?$""")
+
+    /** Playwright's first line names only the check. What was wanted and what was there stand below it. */
+    private fun cause(message: String, text: String): String = firstLine(message, text).let { line ->
+        if (!CHECK.containsMatchIn(line)) return line
+        fun after(name: String) = Regex("""(?m)^\s*$name(?: \w+)?:\s*(.+)$""").findAll(text).map { it.groupValues[1].trim() }.firstOrNull { !it.startsWith("expect(") }
+        val place = after("Locator")?.let(StepText::element)
+        val expected = after("Expected"); val actual = after("Received") ?: after("Error")
+        if (expected == null && actual == null) line
+        else listOfNotNull(place, listOfNotNull(expected?.let { "expected $it" }, actual?.let { "got $it" }).joinToString(", ")).joinToString(": ")
+    }
+
+    private fun firstLine(message: String, text: String): String {
         val given = message.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
         if (given != null && !PLACE.matches(given)) return given
         return text.lineSequence().firstNotNullOfOrNull { ERROR_LINE.find(it)?.groupValues?.get(1) }

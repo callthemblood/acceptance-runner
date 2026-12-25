@@ -8,7 +8,10 @@ import { CurrentRun } from './pages/CurrentRun/CurrentRun';
 import { RunPage } from './pages/CurrentRun/RunPage';
 import { Folders } from './pages/Folders/Folders';
 import { History } from './pages/History/History';
+import { Guide } from './pages/Guide/Guide';
 import { NewRun } from './pages/NewRun/NewRun';
+import { CheckSetup } from './pages/Setup/CheckSetup';
+import { NewProject } from './pages/Setup/NewProject';
 import { Tests } from './pages/Tests/Tests';
 import { ProjectProvider, useProject } from './project/ProjectContext';
 
@@ -27,9 +30,11 @@ function Header() {
     <header className="top">
       <strong className="brand">Runner</strong>
       <nav aria-label="Sections">{TABS.map(([to, name]) => <NavLink key={to} to={to} end={to === '/'}>{name}</NavLink>)}</nav>
+      <NavLink className="help" to="/guide">Guide</NavLink>
       <label className="row"><span className="quiet">Project</span>
-        <select style={{ width: 'auto' }} value={project.id} onChange={(e) => change(Number(e.target.value))}>
+        <select style={{ width: 'auto' }} value={project.id} onChange={(e) => (e.target.value === 'new' ? void navigate('/new-project') : change(Number(e.target.value)))}>
           {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <option value="new">New project…</option>
         </select>
       </label>
     </header>
@@ -38,7 +43,7 @@ function Header() {
 
 /** Pages keep their own form state, so another project starts them afresh. */
 function Pages() {
-  const { project } = useProject();
+  const { project, choose } = useProject();
   return (
     <main key={project.id}>
       <Routes>
@@ -49,6 +54,9 @@ function Pages() {
         <Route path="/tests" element={<Tests />} />
         <Route path="/coverage" element={<Coverage />} />
         <Route path="/configuration" element={<Configuration />} />
+        <Route path="/configuration/check" element={<CheckSetup />} />
+        <Route path="/new-project" element={<NewProject choose={choose} />} />
+        <Route path="/guide" element={<Guide />} />
         <Route path="/configuration/folders/:repo" element={<Folders />} />
         <Route path="*" element={<h1>Page not found</h1>} />
       </Routes>

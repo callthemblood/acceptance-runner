@@ -63,10 +63,11 @@ function Matrix({ state, coverage: c }: { state: CoverageState; coverage: NonNul
   return (
     <>
       <Tiles label="Coverage in numbers">
-        <Tile name="Pages with tests" value={`${withTests} of ${c.pages.length}`} note={c.pages.length > 0 && percent(withTests / c.pages.length)} />
-        {elements.length > 0 && <Tile name="Elements in tests" value={`${touched} of ${elements.length}`} note={percent(touched / elements.length)} />}
-        <Tile name="Pages without tests" value={c.pages.length - withTests} tone={c.pages.length > withTests ? 'known' : undefined} />
-        <Tile name="Tests without a page" value={state.unlinked.length} tone={state.unlinked.length > 0 ? 'known' : undefined} note={`of ${c.tests.length}`} />
+        <Tile name="Pages with tests" value={c.pages.length > 0 ? percent(withTests / c.pages.length) : '–'} note={`${withTests} of ${c.pages.length}`} />
+        <Tile name="Elements in tests" value={elements.length > 0 ? percent(touched / elements.length) : '–'} note={elements.length > 0 ? `${touched} of ${elements.length}` : 'No test attributes'} />
+        <Tile name="Pages without tests" value={c.pages.length - withTests} tone={c.pages.length > withTests ? 'known' : undefined} note="Nothing opens them" />
+        <Tile name="Tests" value={c.tests.length} note="Found in the code" />
+        <Tile name="Tests without a page" value={state.unlinked.length} tone={state.unlinked.length > 0 ? 'known' : undefined} note="Choose it below" />
         <Tile name="Scanned" value={when(c.scannedAt)} note={[...new Set(Object.values(c.commits))].join(', ')} />
       </Tiles>
       {c.problems.map((p) => <p key={p} className="known">{p}</p>)}

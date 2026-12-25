@@ -4,6 +4,8 @@ import { fakeApi, result, run } from '../../test/fakeApi';
 import { FakeEventSource } from '../../test/fakeEvents';
 import { openApp } from '../../test/renderApp';
 import type { Run } from '../../api/types';
+import { alike } from './causes';
+import { summary } from './ShareDialog';
 
 const running = (over: Partial<Run> = {}) => run({
   id: 128, status: 'RUNNING', counts: null, finishedAt: null,
@@ -124,16 +126,17 @@ const stats = {
 const failed = {
   runs: [run({ status: 'FAILED', counts: { passed: 1, new: 1, known: 0, flaky: 0, skipped: 0 } })],
   results: { 7: [result(), result({ name: 'CartTest.pays', status: 'FAILED', label: 'NEW', kind: 'NETWORK', cause: 'Boom', attachments: ['0/0/shot.png', '0/1/trace.zip'] })] },
-} as const;
+};
 
 test('the report shows what was run and its numbers', async () => {
   fakeApi({ runs: [run()] }, http.get('/api/runs/7/stats', () => HttpResponse.json({ stats })));
-  openApp('/runs/7');
+  const user = openApp('/runs/7');
   const tile = (group: string, name: string) => within(screen.getByLabelText(group)).getByText(name).parentElement;
-  await screen.findByRole('heading', { name: 'Speed' });
-  expect(tile('Configuration', 'Browser')).toHaveTextContent('Chrome 159macOS');
-  expect(tile('Configuration', 'Branch of api')).toHaveTextContent('developa1b2c3d4e5');
+  await screen.findByText('99.3%');
+  expect(tile('Configuration', 'Tested on')).toHaveTextContent('Chrome 159macOS');
+  expect(tile('Configuration', 'Application branch')).toHaveTextContent('developa1b2c3d4e5');
   expect(tile('Results', 'Pass rate')).toHaveTextContent('99.3%▲ 4.3 pts vs run 6');
+  await user.click(screen.getByRole('tab', { name: 'Performance' }));
   expect(tile('Speed', 'Average test')).toHaveTextContent('4.0 s▲ 960 ms vs run 6');
   expect(tile('Speed', 'Slowest test')).toHaveTextContent('44 spdf');
   expect(tile('Pages and network', 'Average page load')).toHaveTextContent('850 ms700 loads');
@@ -141,7 +144,7 @@ test('the report shows what was run and its numbers', async () => {
 });
 
 test('failures are repeated on their own, all or one', async () => {
-  const sent = fakeApi({ ...failed, runs: [...failed.runs], results: { 7: [...failed.results[7]] } });
+  const sent = fakeApi(failed);
   const user = openApp('/runs/7');
   await user.click(await screen.findByRole('button', { name: 'CartTest.pays' }));
   await user.click(screen.getByRole('button', { name: 'Repeat this test' }));
@@ -160,7 +163,7 @@ test('Repeat failed asks to approve new commands', async () => {
 });
 
 test('a mark is saved in runner.yaml and changes the report', async () => {
-  const sent = fakeApi({ ...failed, runs: [...failed.runs], results: { 7: [...failed.results[7]] } });
+  const sent = fakeApi(failed);
   const user = openApp('/runs/7');
   await user.click(await screen.findByRole('button', { name: 'CartTest.pays' }));
   await user.selectOptions(await screen.findByLabelText('Mark CartTest.pays as'), 'Known failure');
@@ -195,4 +198,35 @@ test('a bug report leaves title and description empty', async () => {
   vi.unstubAllGlobals();
   expect(markdown).toContain('### Title\n\n\n### Description\n\n\n### Steps to reproduce\n\n1. Open /cart');
   expect(markdown).toContain('- **Browser:** Chrome 159');
+});
+
+test('failures with one cause are counted together', async () => {
+  expect(alike('org.openqa.selenium.TimeoutException: Expected "Paid" after 5 s at http://x/1')).toBe(alike('org.openqa.selenium.TimeoutException: Expected "Sent" after 10 s at http://x/2'));
+  const fail = (name: string, cause: string) => result({ name, status: 'FAILED', label: 'NEW', cause });
+  fakeApi({ runs: [run({ status: 'FAILED', counts: { passed: 0, new: 3, known: 0, flaky: 0, skipped: 0 } })], results: { 7: [fail('A.a', 'Timeout 5 s'), fail('A.b', 'Timeout 9 s'), fail('A.c', 'Boom')] } });
+  const user = openApp('/runs/7');
+  expect(await screen.findByRole('heading', { name: '3 failures, 2 causes' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: /^Boom/ }));
+  expect(within(screen.getByRole('table', { name: 'Failures' })).getAllByRole('row')).toHaveLength(2);
+});
+
+test('stability is checked with many repeats', async () => {
+  const sent = fakeApi(failed);
+  const user = openApp('/runs/7');
+  await user.click(await screen.findByRole('button', { name: 'CartTest.pays' }));
+  await user.selectOptions(screen.getByLabelText('Check the stability of CartTest.pays'), 'Run 10 times');
+  await waitFor(() => expect(sent[0]?.body).toEqual({ names: ['CartTest.pays'], times: 10, confirmed: false }));
+});
+
+test('commits since the last green run, with links', async () => {
+  fakeApi(failed, http.get('/api/runs/7/changes', () => HttpResponse.json({ since: 5, sinceAt: null, folders: [{ folder: 'web', app: true, more: false, web: 'https://github.com/a/b/commit/', commits: [{ sha: 'abcdef1234', author: 'Ann', at: '2026-12-24T10:00:00Z', title: 'Change the price' }] }] })));
+  openApp('/runs/7');
+  expect(await screen.findByRole('row', { name: /Change the price/ })).toHaveTextContent('application');
+  expect(screen.getByRole('link', { name: 'abcdef12' })).toHaveAttribute('href', 'https://github.com/a/b/commit/abcdef1234');
+});
+
+test('the summary for a chat', () => {
+  const text = summary('Shop', run({ status: 'FAILED', reason: '2 new failures.', target: 'Pixel 8', counts: { passed: 8, new: 2, known: 1, flaky: 0, skipped: 0 } }), [
+    result({ name: 'A.a', status: 'FAILED', label: 'NEW', cause: 'Timeout 5 s' }), result({ name: 'A.b', status: 'FAILED', label: 'NEW', cause: 'Timeout 6 s' }), result({ name: 'A.k', status: 'FAILED', label: 'KNOWN', cause: 'Old' })]);
+  expect(text.split('\n')).toEqual(['Shop, run 7: failed. 2 new failures.', '8 of 11 passed · 1 known or flaky · 31 min', 'api: develop (a1b2c3d), e2e: main (f6e5d4c) · local · Pixel 8', '✕ A.a and 1 more: Timeout 5 s']);
 });

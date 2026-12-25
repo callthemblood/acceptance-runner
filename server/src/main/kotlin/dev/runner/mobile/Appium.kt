@@ -83,5 +83,5 @@ class Appium(home: Path, private val tools: Tools, private val processes: Proces
         (URI(url).toURL().openConnection() as HttpURLConnection).run { connectTimeout = 500; readTimeout = 2000; responseCode == 200 }
     } catch (_: IOException) { false }
 
-    private companion object { const val VERSION = "3" }
+    private companion object { const val VERSION = "4" }
 }

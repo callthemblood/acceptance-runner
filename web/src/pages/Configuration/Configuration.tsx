@@ -25,6 +25,7 @@ function Editor({ project, name, path, file }: { project: number; name: string; 
       <div className="row between">
         <div className="stack" style={{ gap: 4 }}><h1>{name} configuration</h1><p className="quiet mono">{path}</p></div>
         <div className="row">
+          <Link className="button secondary" to="/configuration/check">Check setup</Link>
           <button type="button" className="secondary" disabled={!config} onClick={() => setAsText(!showText)}>{showText ? 'Edit as form' : 'Edit as text'}</button>
           <button type="button" disabled={!draft.dirty} onClick={() => draft.save()}>Save</button>
         </div>

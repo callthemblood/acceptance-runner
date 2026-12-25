@@ -59,4 +59,13 @@ class JUnitReportTest {
         val e = assertFailsWith<ReportException> { JUnitReport.read(listOf(file)) }
         assertFalse("top-secret" in e.message!!)
     }
+
+    @Test fun `a check of playwright says what it wanted and got`() {
+        fun cause(text: String) = java.nio.file.Files.createTempFile("r", ".xml").let { file ->
+            file.toFile().writeText("<testsuite><testcase classname='a.spec.ts' name='x'><failure message='expect(locator).toHaveText(expected) failed'><![CDATA[$text]]></failure></testcase></testsuite>")
+            JUnitReport.read(listOf(file)).single().cause
+        }
+        assertEquals("\"status\": expected \"2 to go\", got \"Could not save\"", cause("Error: expect(locator).toHaveText(expected) failed\n\nLocator:  getByTestId('status')\nExpected: \"2 to go\"\nReceived: \"Could not save\"\n"))
+        assertEquals("the button \"Pay\": expected visible, got element(s) not found", cause("Error: expect(locator).toBeVisible() failed\n\nLocator: getByRole('button', { name: 'Pay' })\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n"))
+    }
 }

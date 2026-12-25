@@ -7,7 +7,7 @@ set -eu
 [ $# -eq 1 ] || { echo "usage: $0 FOLDER" >&2; exit 2; }
 from=$(cd "$(dirname "$0")" && pwd)
 [ ! -e "$1" ] || { echo "$1 already exists." >&2; exit 1; }
-mkdir -p "$1/repos" "$1/selenium-multi" "$1/playwright-mono"
+mkdir -p "$1/repos" "$1/selenium-multi" "$1/playwright-mono" "$1/appium-phone"
 to=$(cd "$1" && pwd)
 
 commit() { git -C "$1" add -A; git -C "$1" -c user.name=Demo -c user.email=demo@example.com -c commit.gpgsign=false commit -q -m "$2"; }
@@ -38,7 +38,10 @@ change "$to/repos/tracker/vite.config.js" 's/ANSWER = 204/ANSWER = 500/'
 commit "$to/repos/tracker" "Break the server"
 git -C "$to/repos/tracker" switch -q main
 
-for example in selenium-multi playwright-mono; do
+repository appium-phone phone-tests
+
+for example in selenium-multi playwright-mono appium-phone; do
   sed -e '/^# {repos}/d' -e "s|{repos}|$to/repos|g" "$from/$example/runner.yaml" > "$to/$example/runner.yaml"
 done
-echo "Add $to/selenium-multi/runner.yaml or $to/playwright-mono/runner.yaml as a project in Runner."
+echo "Add one of these as a project in Runner:"
+for example in playwright-mono selenium-multi appium-phone; do echo "  $to/$example/runner.yaml"; done

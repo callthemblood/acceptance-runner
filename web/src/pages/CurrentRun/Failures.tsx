@@ -7,6 +7,7 @@ import { KIND, LABEL } from '../../components/runText';
 import { Chip, Problem, Table } from '../../components/ui';
 import { useStartRun } from '../../run/useStartRun';
 import { BugReportDialog } from './BugReportDialog';
+import { alike, causes } from './causes';
 
 const ORDER: FailureLabel[] = ['NEW', 'FLAKY', 'KNOWN'];
 const isPicture = (path: string) => /\.(png|jpe?g|webp)$/i.test(path);
@@ -16,12 +17,21 @@ const fileName = (path: string) => path.split('/').at(-1)!;
 export function Failures({ run, results }: { run: Run; results: TestResult[] }) {
   const [open, setOpen] = useState<string | null>(null);
   const [reporting, setReporting] = useState<string | null>(null);
-  const failures = results.filter((r) => r.status === 'FAILED')
+  const [cause, setCause] = useState<string | null>(null);
+  const all = results.filter((r) => r.status === 'FAILED')
     .sort((a, b) => ORDER.indexOf(a.label ?? 'NEW') - ORDER.indexOf(b.label ?? 'NEW'));
-  if (failures.length === 0) return null;
+  if (all.length === 0) return null;
+  const groups = causes(all);
+  const failures = cause === null ? all : all.filter((f) => alike(f.cause) === cause);
   return (
     <section className="stack">
-      <h2>Failures</h2>
+      <h2>{all.length === 1 ? '1 failure' : `${all.length} failures`}{all.length > 1 && <span className="quiet">, {groups.length === 1 ? 'one cause' : `${groups.length} causes`}</span>}</h2>
+      {groups.length > 1 && groups.length < all.length && (
+        <div className="chips" role="group" aria-label="Causes">
+          <button type="button" aria-pressed={cause === null} onClick={() => setCause(null)}><span>All</span><b>{all.length}</b></button>
+          {groups.slice(0, 6).map((g) => <button key={g.key} type="button" title={g.key} aria-pressed={cause === g.key} onClick={() => setCause(g.key)}><span>{g.key}</span><b>{g.count}</b></button>)}
+        </div>
+      )}
       <Table label="Failures" head={['Test', 'Cause', 'Kind', 'Status', '']}>
         {failures.map((f) => {
           const [text, tone] = LABEL[f.label ?? 'NEW'];
@@ -40,6 +50,16 @@ export function Failures({ run, results }: { run: Run; results: TestResult[] }) 
   );
 }
 
+/** Runs one test many times on the same commits. The answer is whether it can be relied on. */
+export function Stability({ test, run, again }: { test: string; run: number; again: ReturnType<typeof useStartRun> }) {
+  return (
+    <select className="small" aria-label={`Check the stability of ${test}`} value="" disabled={again.pending}
+      onChange={(e) => { const times = Number(e.target.value); again.start((confirmed) => api.repeat(run, { names: [test], times }, confirmed)); }}>
+      <option value="" disabled>Check stability</option>{[5, 10, 20, 50].map((n) => <option key={n} value={n}>Run {n} times</option>)}
+    </select>
+  );
+}
+
 function Details({ run, failure: f }: { run: Run; failure: TestResult }) {
   const queries = useQueryClient();
   const again = useStartRun(run.projectId);
@@ -53,6 +73,7 @@ function Details({ run, failure: f }: { run: Run; failure: TestResult }) {
     <div className="stack">
       <div className="row">
         <button type="button" className="secondary small" disabled={again.pending} onClick={() => again.start((confirmed) => api.repeat(run.id, { names: [f.name] }, confirmed))}>Repeat this test</button>
+        <Stability test={f.name} run={run.id} again={again} />
         {traces.length > 0 && <button type="button" className="secondary small" disabled={trace.isPending} onClick={() => trace.mutate(traces.at(-1)!)}>{trace.isPending ? 'Opening trace…' : 'Open trace'}</button>}
         <MarkSelect test={f.name} cause={f.cause} onSaved={() => relabel.mutate()} />
       </div>

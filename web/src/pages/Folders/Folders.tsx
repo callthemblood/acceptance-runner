@@ -106,8 +106,10 @@ function Settings({ item, change }: { item: Item; change: (part: Partial<Item>) 
       </>}
       {item.use === 'tests' && <>
         <Select label="Framework" value={String(item.fields.framework ?? '')} onChange={(v) => set('framework', v)}
-          options={[{ value: '', label: 'Choose…' }, { value: 'playwright', label: 'Playwright' }, { value: 'selenium', label: 'Selenium' }]} />
+          options={[{ value: '', label: 'Choose…' }, { value: 'playwright', label: 'Playwright' }, { value: 'selenium', label: 'Selenium' }, { value: 'appium', label: 'Appium (phones, emulators, simulators)' }]} />
         {inputs(TESTS)}
+        {item.fields.framework === 'selenium' && <Field label="Browsers or devices to choose from (separated by commas)"><input value={Array.isArray(item.fields.targets) ? item.fields.targets.join(', ') : String(item.fields.targets ?? '')}
+          onChange={(e) => change({ fields: { ...item.fields, targets: e.target.value.trim() === '' ? '' : e.target.value.split(/, ?/) } })} placeholder="Desktop, Pixel 7" /></Field>}
         {item.fields.framework === 'playwright' && <Select label="Traces" value={String(item.fields.trace ?? '')} onChange={(v) => set('trace', v)}
           options={[{ value: '', label: 'As the project sets them' }, { value: 'on', label: 'For every test: shows page loads and requests' }]} />}
       </>}

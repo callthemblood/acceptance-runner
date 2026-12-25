@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { api } from '../../api/client';
 import type { RunRequest } from '../../api/types';
 import { ConfigErrors } from '../../components/ConfigErrors';
@@ -16,7 +16,7 @@ export function NewRun() {
   if (!file) return <p className="quiet">Loading…</p>;
   if (!config) return <><h1>New run</h1><ConfigErrors errors={file.errors} /></>;
   if (!Object.values(config.folders).some((f) => f.use === 'tests')) {
-    return <><h1>New run</h1><p>No folder is used as tests yet. Set one up in Configuration.</p></>;
+    return <><h1>New run</h1><p>No folder is used as tests yet. <Link to="/configuration">Set one up in Configuration</Link></p></>;
   }
   return <Form config={config} />;
 }
@@ -42,6 +42,7 @@ function Form({ config }: { config: ProjectConfig }) {
   const [environment, setEnvironment] = useState(environments[0]?.value ?? BY_TESTS);
   const [what, setWhat] = useState(page === null ? 'all' : 'page');
   const [saving, setSaving] = useState(false);
+  const [target, setTarget] = useState('');
 
   const used = folders.filter(([key, f]) => f.use === 'app' || key === tests);
   const repos = [...new Set(used.map(([, f]) => f.repo))];
@@ -69,8 +70,11 @@ function Form({ config }: { config: ProjectConfig }) {
       const results = await api.results(canRepeat.id);
       selection = { type: 'names', names: results.filter((r) => r.status === 'FAILED').map((r) => r.name) };
     }
-    return api.startRun({ projectId: project.id, refs: refs(), testsFolder: tests, environment: environment || null, selection, confirmed });
+    return api.startRun({ projectId: project.id, refs: refs(), testsFolder: tests, environment: environment || null, selection, target: target || null, confirmed });
   };
+  const testsBranchNow = shared && testsBranch !== null ? testsBranch : branchOf(testsRepo);
+  // The branches are read first, so that a new branch is known by then.
+  const { data: targets } = useQuery({ queryKey: ['targets', project.id, tests, testsBranchNow], queryFn: () => api.targets(project.id, tests, testsBranchNow), enabled: branchLists.every((q) => q.isSuccess), retry: false });
   const needsYes = config.environments[environment]?.confirm === true;
 
   return (
@@ -95,7 +99,7 @@ function Form({ config }: { config: ProjectConfig }) {
           <Table label="Folders in this run" head={['Folder', 'Used as', 'Repository']}>
             {used.map(([key, f]) => <tr key={key}><th scope="row" className="mono">{f.path}</th><td>{f.use === 'tests' ? 'Tests' : 'Application'}</td><td>{f.repo}</td></tr>)}
           </Table>
-          {testFolders.length > 1 && <Select label="Tests folder" value={tests} options={testFolders} onChange={(t) => { setTests(t); setTestsBranch(null); setWhat('all'); }} />}
+          {testFolders.length > 1 && <Select label="Tests folder" value={tests} options={testFolders} onChange={(t) => { setTests(t); setTestsBranch(null); setTarget(''); setWhat('all'); }} />}
           {shared && (
             <label className="check">
               <input type="checkbox" checked={testsBranch !== null} onChange={(e) => setTestsBranch(e.target.checked ? branchOf(testsRepo) : null)} />
@@ -114,6 +118,13 @@ function Form({ config }: { config: ProjectConfig }) {
         {environments.length > 0
           ? <Select label="Environment" value={environment} options={environments} onChange={setEnvironment} />
           : <Field label="Environment"><Chip>None set up</Chip></Field>}
+        {targets && (targets.options.length > 0 || targets.kind === 'device') && (
+          <Select label={targets.kind === 'device' ? 'Device' : 'Browser or device'} value={target} onChange={setTarget} options={[
+            { value: '', label: targets.kind === 'device' ? 'The first that is ready' : targets.kind === 'project' ? 'All of the configuration' : 'As the tests choose' },
+            ...targets.options.map((d) => ({ value: d.name, label: d.ready ? d.name : `${d.name} (${d.kind === 'phone' ? 'not ready' : 'off'})` })),
+          ]} />
+        )}
+        {targets?.kind === 'device' && targets.options.length === 0 && <p className="known">No phone, emulator or simulator was found. <Link to="/configuration/check">Check the setup</Link></p>}
         <button type="button" disabled={starter.pending || (what === 'page' && ofPage.length === 0)} onClick={() => starter.start(send, needsYes ? environment : undefined)}>Start run</button>
         <button type="button" className="secondary" onClick={() => setSaving(true)}>Save this run…</button>
         {starter.notice}
@@ -121,7 +132,7 @@ function Form({ config }: { config: ProjectConfig }) {
       </aside>
     </div>
     <SavedRuns project={project.id} config={config} starter={starter} />
-    {saving && <SaveRun setup={{ tests, environment: environment || null, branches: refs() }} taken={config.presets.map((p) => p.name)} scheduled={!needsYes} onClose={() => setSaving(false)} />}
+    {saving && <SaveRun setup={{ tests, environment: environment || null, branches: refs(), target: target || null }} taken={config.presets.map((p) => p.name)} scheduled={!needsYes} onClose={() => setSaving(false)} />}
     {starter.dialog}
     </>
   );
