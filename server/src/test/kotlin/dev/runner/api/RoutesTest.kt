@@ -112,7 +112,7 @@ class RoutesTest : ApiTest() {
         val id = finishedRun()
         val run = get("/runs/$id")
         assertEquals("FAILED", run.string("status")); assertEquals("""{"passed":1,"new":1,"known":0,"flaky":0,"skipped":0}""", run["counts"].toString())
-        assertEquals(setOf("id", "projectId", "status", "reason", "testsFolder", "environment", "refs", "stages", "counts", "createdAt", "finishedAt"), run.obj.keys)
+        assertEquals(setOf("id", "projectId", "status", "reason", "testsFolder", "environment", "refs", "stages", "counts", "createdAt", "finishedAt", "chosenTests", "expectedTests", "origin", "averageSeconds"), run.obj.keys)
         assertEquals(JsonNull, run["environment"])
         assertEquals(listOf(run.json), get("/runs?project=1&tests=e2e&branch=main&days=7").json.jsonArray.toList())
         assertEquals(emptyList(), get("/runs?branch=other").list)
@@ -174,5 +174,34 @@ class RoutesTest : ApiTest() {
             assertEquals(200, page.status, path); assertContains(page.text, "<div id=\"root\">")
         }
         assertFalse(home.resolve("work/1").exists())
+    }
+
+    @Test fun `numbers, history, repeats and marks`() = api {
+        val id = finishedRun()
+        assertEquals("0.5", get("/runs/$id/stats")["stats"].jsonObject.getValue("passRate").toString())
+        val tests = get("/projects/1/tests")
+        assertEquals("""[{"id":$id,"status":"FAILED"""", tests["runs"].toString().substringBefore(",\"createdAt"))
+        assertEquals(listOf("A.x", "A.y"), tests["tests"].jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content })
+        val repeat = post("/runs/$id/repeat", """{ "failed": true }""")
+        assertEquals(201, repeat.status); assertEquals("1", repeat.string("chosenTests"))
+        val report = get("/runs/$id/bug-report?test=A.y")
+        assertEquals("Boom", report["failures"].jsonArray.single().jsonObject.getValue("cause").jsonPrimitive.content)
+        assertEquals(404, get("/runs/$id/bug-report?test=A.x").status)
+        file.writeText(file.readText() + "known_failures: [{ test: A.y }]\n")
+        assertEquals("PASSED", post("/runs/$id/relabel").string("status"))
+        assertEquals(404, post("/runs/$id/trace", """{ "path": "../tests.log" }""").status)
+    }
+
+    @Test fun `saved runs and coverage`() = api {
+        file.writeText(file.readText().replace("folders:\n", "folders:\n  web: { repo: mono, path: web, use: app }\n") + "presets: [{ name: Quick, tests: e2e }]\ncoverage_links: [{ test: demo.T.x, page: /a }]\n")
+        repo.commit("web/src/r.ts" to "const r: Routes = [{ path: 'a', component: AComponent }];", "e2e/T.kt" to "package demo\nclass T { @Test fun x() { ping() }\n @Test fun y() { ping() } }")
+        addProject(); approve()
+        assertEquals("""[{"name":"Quick","tests":"e2e","environment":null,"branches":{},"schedule":null,"days":["mon","tue","wed","thu","fri","sat","sun"],"next":null}]""", get("/projects/1/presets").text)
+        assertEquals("Quick", post("/projects/1/presets/start", """{ "name": "Quick" }""").string("origin"))
+        assertEquals("null", get("/projects/1/coverage")["coverage"].toString())
+        val scanned = post("/projects/1/coverage/scan")
+        assertEquals("""["demo.T.y"]""", scanned["unlinked"].toString())
+        assertEquals("""[{"name":"demo.T.x","via":"manual"}]""", scanned["coverage"].jsonObject.getValue("pages").jsonArray.single().jsonObject.getValue("tests").toString())
+        assertEquals(scanned.json, get("/projects/1/coverage").json)
     }
 }

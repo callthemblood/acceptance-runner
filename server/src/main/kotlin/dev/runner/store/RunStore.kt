@@ -23,6 +23,7 @@ import java.time.temporal.ChronoUnit
 
 data class RunFilter(val project: Long? = null, val tests: String? = null, val branch: String? = null, val days: Int? = null)
 @Serializable data class Counts(val passed: Int = 0, val new: Int = 0, val known: Int = 0, val flaky: Int = 0, val skipped: Int = 0)
+data class Totals(val counts: Counts, val averageSeconds: Double?)
 @Serializable data class ResultChange(val name: String, val before: TestStatus?, val after: TestStatus?)
 /** [failures] of [runs] on commits where the test also passed. */
 @Serializable data class FlakyTest(val name: String, val failures: Int, val runs: Int)
@@ -86,6 +87,13 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
             ),
             it.getString("label")?.let(FailureLabel::valueOf), it.getString("kind")?.let(FailureKind::valueOf),
         )
+    }
+
+    fun totals(ids: List<Long>): Map<Long, Totals> {
+        val averages = ids.chunked(500).flatMap { part ->
+            db.query("SELECT run_id, AVG(seconds) FROM results WHERE status <> 'SKIPPED' AND run_id IN (${part.joinToString { "?" }}) GROUP BY run_id", *part.toTypedArray()) { it.getLong(1) to it.getDouble(2) }
+        }.toMap()
+        return counts(ids).mapValues { Totals(it.value, averages[it.key]) }
     }
 
     /** Runs without any result are absent. */

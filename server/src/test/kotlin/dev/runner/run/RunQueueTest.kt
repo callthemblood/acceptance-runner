@@ -8,6 +8,8 @@ import dev.runner.store.Database
 import dev.runner.store.ProjectStore
 import dev.runner.store.RunStore
 import dev.runner.tests.Selection
+import dev.runner.tests.TestResult
+import dev.runner.tests.TestStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -226,5 +228,36 @@ class RunQueueTest {
     @Test fun `closing without an active run ends at once`() = runBlocking {
         queue.start(scope)
         withTimeout(5.seconds) { queue.close() }
+    }
+
+    @Test fun `repeats run on the same commits`() {
+        approve()
+        val run = queue.submit(request(refs = mapOf("web" to "develop", "e2e" to "main")))
+        store.update(run.copy(status = RunStatus.FAILED, refs = run.refs.map { it.copy(sha = "sha-${it.folder}") }))
+        store.saveResults(run.id, listOf("A.x" to TestStatus.PASSED, "A.y" to TestStatus.FAILED).map { LabeledResult(TestResult(it.first, it.second, 1.0), null) })
+        val failed = queue.repeatFailed(run.id, confirmed = false)
+        assertEquals(Selection.Names(listOf("A.y")), failed.selection)
+        assertEquals(listOf("sha-e2e", "sha-web"), failed.refs.map { it.sha })
+        assertEquals("Repeat of run ${run.id}", failed.origin)
+        assertEquals(Selection.All, queue.repeat(run.id, null, confirmed = false).selection)
+    }
+
+    @Test fun `saved runs start at their time, once, and not when it is long past`() {
+        file.writeText(yaml + "\npresets:\n  - { name: Nightly, tests: e2e, environment: local, branches: { web: release }, schedule: \"02:00\", days: [mon, tue, wed] }\n")
+        approve()
+        var now = Instant.parse("2026-12-06T12:00:00Z") // Sunday
+        val scheduler = Scheduler(projects, queue, java.time.ZoneOffset.UTC) { now }
+        fun runs() = store.list(dev.runner.store.RunFilter()).size
+        fun at(time: String): Int { now = Instant.parse(time); scheduler.tick(); return runs() }
+        assertEquals(0, at("2026-12-06T12:00:00Z"))
+        assertEquals("2026-12-07T02:00:00Z", scheduler.next(ConfigFile(file).read().valid().presets.single()).toString())
+        assertEquals(listOf(0, 1, 1), listOf(at("2026-12-07T01:59:00Z"), at("2026-12-07T02:00:10Z"), at("2026-12-07T02:00:30Z")))
+        assertEquals("Nightly" to "release", store.list(dev.runner.store.RunFilter()).first().let { it.origin to it.refs.last().branch })
+        assertEquals(2, at("2026-12-08T09:00:00Z"))
+        assertEquals(2, at("2026-12-09T20:00:00Z"))
+        assertEquals(2, at("2026-12-10T03:00:00Z"))
+        file.writeText(file.readText().replace("npm test", "curl x"))
+        assertEquals(3, at("2026-12-14T02:00:00Z"))
+        assertEquals(RunStatus.ERROR, store.list(dev.runner.store.RunFilter()).first().status)
     }
 }

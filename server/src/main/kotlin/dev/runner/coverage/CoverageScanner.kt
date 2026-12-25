@@ -20,6 +20,14 @@ import kotlin.io.path.isDirectory
 ) {
     val unlinked: List<String> get() = pages.flatMap { it.tests }.map { it.name }.toSet().let { linked -> tests.filter { it !in linked } }
 
+    /** Together with the tests of another folder, on the same pages. */
+    fun plus(other: Coverage) = copy(
+        commits = commits + other.commits, tests = (tests + other.tests).distinct(), problems = (problems + other.problems).distinct(),
+        pages = pages.zip(other.pages) { a, b ->
+            a.copy(tests = (a.tests + b.tests).distinctBy { it.name }, elements = a.elements.zip(b.elements) { x, y -> x.copy(tests = (x.tests + y.tests).distinct()) })
+        },
+    )
+
     /** With the links the user made. They replace what the code seems to say about these tests. */
     fun with(links: List<CoverageLink>): Coverage {
         if (links.isEmpty()) return this

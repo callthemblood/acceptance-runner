@@ -206,6 +206,8 @@ class RunExecutor(
         private fun save(read: List<TestResult>, begun: Begun): List<LabeledResult> {
             val evidence = evidence(read, begun)
             store.saveEvidence(run.id, evidence.mapKeys { mask.apply(it.key) })
+            // The files are as the tests wrote them, and may hold secrets.
+            delete(begun.reportDir.resolve(EVIDENCE))
             val results = keepAttachments(read, begun.tests, begun.dir, begun.reportDir).map(::masked)
             return FailureClassifier(store).label(run, config, results, sameApplication = config.startsApplication(run)).map { (result, label) ->
                 LabeledResult(result, label, if (result.status == TestStatus.FAILED) FailureKind.of(result.cause, result.details, evidence[result.name]) else null)

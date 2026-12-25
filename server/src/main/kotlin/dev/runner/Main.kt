@@ -46,6 +46,7 @@ fun main(args: Array<String>) {
     })
     embeddedServer(CIO, port = port, host = "127.0.0.1") { runner(app, port) }.start()
     app.queue.start(scope)
+    scope.launch(Dispatchers.IO) { app.scheduler.run() }
     scope.launch(Dispatchers.IO) { while (true) { app.retention.clean(); delay(1.days) } }
 
     val address = "http://127.0.0.1:$port"

@@ -369,4 +369,85 @@ environments:
         val run = execute(config(e2e = ", secrets: [API_TOKEN]", rest = "environments:\n  local: { folder: web, start: echo tok-12345 }"), create(environment = "local"))
         assertContains(log(run, "application"), "$ echo ***")
     }
+
+    // Incomplete runs, evidence and repeats
+
+    @Test fun `stop keeps the results of tests that had finished`() = runBlocking {
+        e2e.tests(case("A.x") + failed("A.y"), "touch $out/testing; sleep 60")
+        val run = create()
+        val job = launch(Dispatchers.IO) { executor().execute(run, config(), temp) { } }
+        while (!out.resolve("testing").exists()) delay(20)
+        job.cancelAndJoin()
+        assertEquals(RunStatus.STOPPED, store.get(run.id)!!.status)
+        assertEquals(listOf("A.x" to TestStatus.PASSED, "A.y" to TestStatus.FAILED), store.results(run.id).map { it.result.name to it.result.status })
+    }
+
+    @Test fun `fewer tests than last time are not a success`() {
+        e2e.commit("short.txt" to "<testsuite>${case("A.x")}</testsuite>")
+        e2e.tests(case("A.x") + case("A.y") + case("A.z"), "if test -e $out/short; then cat short.txt > results/r.xml; fi")
+        execute(config())
+        // The same test code: something else made it skip tests.
+        out.resolve("short").writeText("")
+        val run = execute(config())
+        assertEquals(RunStatus.ERROR to "Only 1 of 3 tests ran.", run.status to run.reason)
+        assertEquals(3, run.expectedTests)
+        // New test code with a clean end is taken at its word, a failing command is not.
+        e2e.tests(case("A.x"))
+        assertEquals(RunStatus.PASSED, execute(config()).status)
+        e2e.tests(case("A.x") + failed("A.y") + case("A.z")); execute(config())
+        e2e.tests(failed("A.y"), "exit 1")
+        assertEquals("1 new failure. Only 1 of 3 tests ran.", execute(config()).reason)
+    }
+
+    @Test fun `playwright says how many tests there are`() {
+        e2e.commit("run.sh" to "echo 'Running 3 tests using 1 worker'; echo '  ✓  1 a.spec.ts:1:1 › Cart › opens (20ms)'; echo '  ✘  2 a.spec.ts:2:1 › Cart › adds (1.5s)'; exit 1")
+        val run = execute(parse("project: Demo\nrepos:\n  tests: { url: \"${e2e.url}\", branch: main }\nfolders:\n  e2e: { repo: tests, use: tests, framework: playwright, run: sh run.sh }"), create(mapOf("e2e" to "main")))
+        assertEquals("1 new failure. Only 2 of 3 tests ran.", run.reason)
+        assertEquals(listOf("a.spec.ts › Cart › opens" to 0.02, "a.spec.ts › Cart › adds" to 1.5), store.results(run.id).map { it.result.name to it.result.seconds })
+    }
+
+    @Test fun `evidence is stored without secrets, and steps can come from the code`() {
+        e2e.commit("src/ATest.kt" to "package demo\nclass ATest {\n  @Test fun pays() {\n    cart.open(1)\n  }\n}")
+        e2e.tests("<testcase classname='demo.ATest' name='pays'><failure message='Boom'/></testcase>" + failed("A.y"),
+            "echo '{\"test\":\"A.y\",\"evidence\":{\"browser\":\"Chrome 1\",\"steps\":[{\"text\":\"Enter tok-12345\"}],\"failedRequests\":[{\"method\":\"GET\",\"url\":\"http://x/a?key=1\",\"status\":503}]}}' > \"\$RUNNER_EVIDENCE_DIR/a.json\"")
+        val run = execute(config(e2e = ", secrets: [API_TOKEN]"))
+        val evidence = store.evidence(run.id)
+        assertEquals("Enter ***", evidence.getValue("A.y").steps.single().text)
+        assertEquals("http://x/a?key=***", evidence.getValue("A.y").failedRequests.single().url)
+        assertEquals(dev.runner.evidence.FailureKind.NETWORK, store.results(run.id).single { it.result.name == "A.y" }.kind)
+        assertFalse(home.resolve("runs/${run.id}/report/evidence").exists())
+        val fromCode = evidence.entries.single { it.key.endsWith("pays") }.value
+        assertEquals("code" to listOf("Cart: open"), fromCode.source to fromCode.steps.map { it.text })
+    }
+
+    @Test fun `a repeat uses the commits of the first run`() {
+        val first = execute(config())
+        val old = e2e.git("rev-parse", "HEAD").trim()
+        e2e.tests(failed("A.new"))
+        val again = store.create(RunRequest(1, mapOf("web" to "main", "e2e" to "main"), "e2e", null, commits = first.refs.associate { it.folder to it.sha!! }))
+        assertEquals(RunStatus.PASSED, execute(config(), again).status)
+        assertEquals(old, store.get(again.id)!!.refs.single { it.folder == "e2e" }.sha)
+    }
+
+    @Test fun `marks change the labels and the status of a finished run`() {
+        e2e.tests(failed("A.y") + case("A.x"), "exit 1")
+        val run = execute(config())
+        val marked = relabel(store, run, config(rest = "flaky_tests: [{ test: A.y }]"))
+        assertEquals(RunStatus.PASSED to null, marked.status to marked.reason)
+        assertEquals(listOf(FailureLabel.FLAKY, null), store.results(run.id).map { it.label })
+        assertEquals(RunStatus.FAILED, relabel(store, marked, config()).status)
+    }
+
+    @Test fun `a bug report says what is known`() {
+        e2e.tests(failed("CartTest.adds_item").replace("Boom", "org.x.AssertionFailedError: expected: &lt;8&gt; but was: &lt;6&gt;"),
+            "echo '{\"test\":\"CartTest.adds_item\",\"evidence\":{\"browser\":\"Chrome 1\",\"url\":\"http://x/cart\",\"steps\":[{\"text\":\"Open /\"},{\"text\":\"Check\",\"failed\":true},{\"text\":\"later\"}]}}' > \"\$RUNNER_EVIDENCE_DIR/a.json\"")
+        val run = execute(config())
+        val report = BugReport.of(store, run, config(), "CartTest.adds_item")
+        val failure = report.failures.single()
+        assertEquals(listOf("Open /", "Check"), failure.steps)
+        assertEquals("8" to "6", failure.expected to failure.actual)
+        assertEquals(listOf(Fact("Browser", "Chrome 1"), Fact("Page", "http://x/cart")), failure.facts)
+        assertEquals(listOf("Run", "Commit of e2e", "Commit of web"), report.facts.map { it.name })
+        assertEquals(1, BugReport.of(store, run, null, null).failures.size)
+    }
 }

@@ -8,10 +8,13 @@ import dev.runner.tests.TestResult
 import dev.runner.tests.TestStatus
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.createParentDirectories
+import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,6 +44,15 @@ class RetentionTest {
         assertEquals(listOf(active), kept("work"))
         assertEquals(emptyList(), store.results(old).single().result.attachments)
         assertEquals(listOf("0/a.png"), store.results(fresh).single().result.attachments)
+        db.close()
+    }
+
+    @Test fun `folders left by a crash go after a day`() {
+        val db = Database(home.resolve("runner.db"))
+        val (old, fresh) = listOf("work/scan-1", "mirrors/new-2").map { home.resolve(it).createDirectories() }
+        old.setLastModifiedTime(FileTime.from(Instant.now() - Duration.ofDays(2)))
+        Retention(home, RunStore(db)).clean()
+        assertEquals(listOf(false, true), listOf(old.exists(), fresh.exists()))
         db.close()
     }
 }

@@ -7,6 +7,7 @@ import java.time.Instant
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
+import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -20,6 +21,10 @@ class Retention(private val home: Path, private val store: RunStore, private val
             if (finished < limit && delete(folder)) store.forgetAttachments(id)
         }
         for ((folder, id) in numbered("work")) if (store.get(id)?.status?.isActive != true) delete(folder)
+        // Left by a crash in the middle of a scan or of the first copy of a repository.
+        for ((name, start) in listOf("work" to "scan-", "mirrors" to "new-")) {
+            home.resolve(name).takeIf { it.isDirectory() }?.listDirectoryEntries("$start*").orEmpty().filter { it.getLastModifiedTime().toInstant() < clock() - Duration.ofDays(1) }.forEach(::delete)
+        }
     }
 
     private fun numbered(name: String): List<Pair<Path, Long>> = home.resolve(name).takeIf { it.isDirectory() }?.listDirectoryEntries().orEmpty()

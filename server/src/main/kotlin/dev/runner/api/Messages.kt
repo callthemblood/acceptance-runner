@@ -4,17 +4,22 @@ import dev.runner.config.ConfigError
 import dev.runner.config.ConfigText
 import dev.runner.config.FolderConfig
 import dev.runner.config.StartMode
+import dev.runner.coverage.Coverage
+import dev.runner.evidence.FailureKind
 import dev.runner.git.Branch
 import dev.runner.run.FailureLabel
 import dev.runner.run.FolderRef
 import dev.runner.run.LabeledResult
 import dev.runner.run.Run
 import dev.runner.run.RunEvent
+import dev.runner.run.RunStats
 import dev.runner.run.RunStatus
 import dev.runner.run.StageState
 import dev.runner.scan.FolderSuggestion
 import dev.runner.scan.SuggestedUse
 import dev.runner.store.Counts
+import dev.runner.store.Totals
+import dev.runner.tests.Selection
 import dev.runner.tests.TestStatus
 import kotlinx.serialization.Serializable
 
@@ -51,13 +56,35 @@ private fun FolderConfig.fields(): Map<String, String> = listOf(
 @Serializable data class RunMessage(
     val id: Long, val projectId: Long, val status: RunStatus, val reason: String?, val testsFolder: String, val environment: String?,
     val refs: List<FolderRef>, val stages: List<StageState>, val counts: Counts?, val createdAt: String, val finishedAt: String?,
+    /** The number of chosen tests, or null when all ran. */
+    val chosenTests: Int?, val expectedTests: Int?, val origin: String?, val averageSeconds: Double?,
 )
-fun Run.toMessage(counts: Counts?) = RunMessage(id, projectId, status, reason, testsFolder, environment, refs, stages, counts, createdAt.toString(), finishedAt?.toString())
+fun Run.toMessage(totals: Totals?) = RunMessage(
+    id, projectId, status, reason, testsFolder, environment, refs, stages, totals?.counts, createdAt.toString(), finishedAt?.toString(),
+    (selection as? Selection.Names)?.names?.size, expectedTests, origin, totals?.averageSeconds,
+)
 
 @Serializable data class ResultMessage(
-    val name: String, val status: TestStatus, val seconds: Double, val cause: String?, val details: String?, val attachments: List<String>, val label: FailureLabel?,
+    val name: String, val status: TestStatus, val seconds: Double, val cause: String?, val details: String?, val attachments: List<String>, val label: FailureLabel?, val kind: FailureKind?,
 )
-fun LabeledResult.toMessage() = with(result) { ResultMessage(name, status, seconds, cause, details, attachments, label) }
+fun LabeledResult.toMessage() = with(result) { ResultMessage(name, status, seconds, cause, details, attachments, label, kind) }
+
+/** [stats] is null when the run has no results. */
+@Serializable data class StatsMessage(val stats: RunStats?)
+@Serializable data class Repeat(val failed: Boolean = false, val names: List<String>? = null, val confirmed: Boolean = false)
+@Serializable data class StartPreset(val name: String, val confirmed: Boolean = false)
+@Serializable data class ShowTrace(val path: String)
+@Serializable data class ScanCoverage(val branches: Map<String, String> = emptyMap())
+
+@Serializable data class PresetMessage(val name: String, val tests: String, val environment: String?, val branches: Map<String, String>, val schedule: String?, val days: List<String>, val next: String?)
+
+@Serializable data class HistoryRun(val id: Long, val status: RunStatus, val createdAt: String, val branch: String?)
+@Serializable data class HistoryOutcome(val status: TestStatus, val label: FailureLabel?, val seconds: Double)
+/** [outcomes] are in the order of the runs, null where the test did not take part. */
+@Serializable data class TestHistory(val name: String, val outcomes: List<HistoryOutcome?>, val passRate: Double?, val averageSeconds: Double?, val lastCause: String?)
+@Serializable data class TestsMessage(val runs: List<HistoryRun>, val tests: List<TestHistory>)
+
+@Serializable data class CoverageMessage(val coverage: Coverage?, val unlinked: List<String>, val last: Map<String, TestStatus>)
 
 @Serializable data class LogMessage(val from: Int, val lines: List<String>)
 @Serializable data class LogLine(val source: String, val n: Int, val line: String)

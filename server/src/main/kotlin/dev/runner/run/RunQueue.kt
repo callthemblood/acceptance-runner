@@ -3,6 +3,7 @@ package dev.runner.run
 import dev.runner.config.ConfigFile
 import dev.runner.config.FolderUse
 import dev.runner.config.InvalidConfig
+import dev.runner.config.Preset
 import dev.runner.config.ProjectConfig
 import dev.runner.config.commands
 import dev.runner.config.commandsHash
@@ -10,6 +11,7 @@ import dev.runner.store.Project
 import dev.runner.store.ProjectStore
 import dev.runner.store.RunStore
 import dev.runner.tests.Selection
+import dev.runner.tests.TestStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -51,6 +53,27 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
         val hash = config.commandsHash()
         if (projects.approvedCommands(project.id) != hash) throw CommandsNotApproved(config.commands(), hash)
         return store.create(checked).also { added.trySend(Unit) }
+    }
+
+    /** Runs again on the same commits: everything, or only [names]. */
+    fun repeat(id: Long, names: List<String>?, confirmed: Boolean): Run {
+        val run = store.get(id) ?: throw NotFound("Run")
+        return submit(RunRequest(
+            run.projectId, run.refs.associate { it.folder to it.branch }, run.testsFolder, run.environment, if (names == null) run.selection else Selection.Names(names),
+            confirmed, commits = run.refs.mapNotNull { ref -> ref.sha?.let { ref.folder to it } }.toMap(), origin = "Repeat of run $id",
+        ))
+    }
+    fun repeatFailed(id: Long, confirmed: Boolean): Run =
+        repeat(id, store.results(id).filter { it.result.status == TestStatus.FAILED }.map { it.result.name }.ifEmpty { throw InvalidRequest("Run $id has no failed tests.") }, confirmed)
+
+    fun submitPreset(projectId: Long, preset: Preset, confirmed: Boolean): Run =
+        submit(RunRequest(projectId, preset.branches, preset.tests, preset.environment, confirmed = confirmed, origin = preset.name))
+
+    /** Leaves a trace in History of a scheduled run that could not start. */
+    fun refused(projectId: Long, preset: Preset, reason: String): Run {
+        val run = store.create(RunRequest(projectId, mapOf(preset.tests to (preset.branches[preset.tests] ?: "default")), preset.tests, preset.environment, origin = preset.name))
+        end(run, RunStatus.ERROR, reason)
+        return run
     }
 
     fun events(id: Long): Flow<RunEvent> = events.listen(id)
@@ -143,7 +166,7 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
         if (environment?.confirm == true && !request.confirmed) throw ConfirmationRequired(request.environment)
         if (request.selection is Selection.Names && request.selection.names.isEmpty()) throw InvalidRequest("Choose at least one test.")
         val used = config.folders.filter { (key, folder) -> folder.use == FolderUse.APP || key == request.testsFolder || key == environment?.folder }
-        return request.copy(refs = used.mapValues { (key, folder) -> request.refs[key] ?: config.repos.getValue(folder.repo).branch })
+        return request.copy(refs = used.mapValues { (key, folder) -> request.refs[key] ?: config.repos.getValue(folder.repo).branch }, commits = request.commits.filterKeys { it in used })
     }
 
     private companion object {

@@ -1,14 +1,19 @@
 package dev.runner.api
 
 import dev.runner.App
+import dev.runner.config.ParseResult
+import dev.runner.config.ProjectConfig
 import dev.runner.run.APPLICATION_LOG
+import dev.runner.run.BugReport
 import dev.runner.run.InvalidRequest
 import dev.runner.run.NotFound
 import dev.runner.run.Run
 import dev.runner.run.RunEvent
 import dev.runner.run.RunLog
+import dev.runner.run.RunStats
 import dev.runner.run.TESTS_LOG
 import dev.runner.run.isBelow
+import dev.runner.run.relabel
 import dev.runner.store.RunFilter
 import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
@@ -47,7 +52,7 @@ fun Route.runRoutes(app: App) {
     get("/runs") {
         val query = call.request.queryParameters
         val runs = app.runs.list(RunFilter(query.number("project"), query["tests"], query["branch"], query.number("days")?.toInt()))
-        val counts = app.runs.counts(runs.map { it.id })
+        val counts = app.runs.totals(runs.map { it.id })
         call.respond(runs.map { it.toMessage(counts[it.id]) })
     }
     post("/runs") { call.respond(HttpStatusCode.Created, message(app, app.queue.submit(call.receive()))) }
@@ -74,10 +79,32 @@ fun Route.runRoutes(app: App) {
         app.queue.stop(run(app).id)
         call.respond(HttpStatusCode.NoContent)
     }
+    get("/runs/{id}/stats") {
+        val run = run(app)
+        val previous = app.runs.lastComplete(run)?.let { it to app.runs.results(it.id) }
+        call.respond(StatsMessage(RunStats.of(run, app.runs.results(run.id), app.runs.evidence(run.id), previous)))
+    }
+    get("/runs/{id}/bug-report") {
+        val run = run(app)
+        call.respond(BugReport.of(app.runs, run, config(app, run), call.request.queryParameters["test"]))
+    }
+    post("/runs/{id}/relabel") {
+        val run = run(app)
+        call.respond(message(app, relabel(app.runs, run, config(app, run) ?: throw InvalidRequest("runner.yaml has an error."))))
+    }
+    post("/runs/{id}/repeat") {
+        val run = run(app)
+        val (failed, names, confirmed) = call.receive<Repeat>()
+        call.respond(HttpStatusCode.Created, message(app, if (failed) app.queue.repeatFailed(run.id, confirmed) else app.queue.repeat(run.id, names, confirmed)))
+    }
+    post("/runs/{id}/trace") {
+        val file = file(app, run(app), call.receive<ShowTrace>().path)
+        if (file.extension != "zip") throw InvalidRequest("This file is not a trace.")
+        app.traces.show(file)
+        call.respond(HttpStatusCode.NoContent)
+    }
     get("/runs/{id}/files/{path...}") {
-        val files = folder(app, run(app)).resolve("files")
-        val file = files.resolve(call.parameters.getAll("path").orEmpty().joinToString("/")).normalize()
-        if (!file.startsWith(files) || !file.isRegularFile() || !isBelow(file, files)) throw NotFound("File")
+        val file = file(app, run(app), call.parameters.getAll("path").orEmpty().joinToString("/"))
         // A page among the files must not run here, where it could use Runner.
         if (file.extension.lowercase() !in PICTURES) {
             call.response.header(HttpHeaders.ContentDisposition, ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, file.name).toString())
@@ -86,10 +113,16 @@ fun Route.runRoutes(app: App) {
     }
 }
 
+private fun file(app: App, run: Run, path: String): Path {
+    val files = folder(app, run).resolve("files")
+    return files.resolve(path).normalize().also { if (!it.startsWith(files) || !it.isRegularFile() || !isBelow(it, files)) throw NotFound("File") }
+}
+private fun config(app: App, run: Run): ProjectConfig? = app.projects.get(run.projectId)?.let { (read(it).parsed as? ParseResult.Ok)?.config }
+
 private fun Parameters.number(name: String): Long? = this[name]?.let { it.toLongOrNull() ?: throw InvalidRequest("\"$name\" must be a number.") }
 private fun RoutingContext.run(app: App): Run = call.parameters["id"]?.toLongOrNull()?.let(app.runs::get) ?: throw NotFound("Run")
 private fun folder(app: App, run: Run): Path = app.home.resolve("runs/${run.id}")
-private fun message(app: App, run: Run) = run.toMessage(app.runs.counts(listOf(run.id))[run.id])
+private fun message(app: App, run: Run) = run.toMessage(app.runs.totals(listOf(run.id))[run.id])
 
 /** Writes server-sent events. A comment now and then shows that the page is still there. */
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)

@@ -16,4 +16,13 @@ class ListProgressTest {
         ).mapNotNull(progress::read)
         assertEquals(listOf(TestCounts(0, 0, 0, 4), TestCounts(0, 1, 0, 4), TestCounts(1, 0, 0, 4), TestCounts(1, 0, 1, 4), TestCounts(2, 0, 1, 4)), counts)
     }
+
+    @Test fun `gives results when there is no report`() {
+        val progress = ListProgress()
+        listOf("  ✓  1 [desktop] › a/cart.spec.ts:3:3 › Cart › adds (1) (623ms)", "  ✘  2 [phone] › a/cart.spec.ts:3:3 › Cart › adds (1) (1.5m)", "  -  3 [phone] › b.spec.ts:1:1 › later").forEach(progress::read)
+        assertEquals(
+            listOf(Triple("[desktop] › a/cart.spec.ts › Cart › adds (1)", TestStatus.PASSED, 0.623), Triple("[phone] › a/cart.spec.ts › Cart › adds (1)", TestStatus.FAILED, 90.0), Triple("b.spec.ts › later", TestStatus.SKIPPED, 0.0)),
+            progress.results().map { Triple(it.name, it.status, it.seconds) },
+        )
+    }
 }
