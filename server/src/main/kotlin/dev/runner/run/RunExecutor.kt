@@ -66,13 +66,13 @@ class RunExecutor(
     private val store: RunStore,
     /** Where values for `secrets` come from, besides the env_file. */
     private val computer: Map<String, String> = System.getenv(),
-) {
+) : RunWork {
     /** Paths in [config] such as env_file are relative to [configDir]. Cancelling the coroutine stops the run; what it started is stopped first. */
-    suspend fun execute(run: Run, config: ProjectConfig, configDir: Path, emit: (RunEvent) -> Unit): Run =
+    override suspend fun execute(run: Run, config: ProjectConfig, configDir: Path, emit: (RunEvent) -> Unit): Run =
         withContext(Dispatchers.IO) { Execution(run, config, configDir, emit).perform() }
 
     /** For a run that was interrupted because Runner closed. */
-    suspend fun cleanUp(run: Run, config: ProjectConfig?, configDir: Path) = withContext(Dispatchers.IO) {
+    override suspend fun cleanUp(run: Run, config: ProjectConfig?, configDir: Path): Unit = withContext(Dispatchers.IO) {
         val work = work(run.id)
         if (config != null && work.exists()) try {
             Execution(run, config, configDir) {}.cleanUpEnvironment()
@@ -80,6 +80,7 @@ class RunExecutor(
             LOG.warn("The environment of run {} could not be stopped: {}", run.id, e.message)
         }
         delete(work)
+        Unit
     }
 
     private fun work(id: Long) = home.resolve("work/$id")
@@ -109,8 +110,7 @@ class RunExecutor(
                 started?.stop()
                 log.close()
                 if (!delete(work)) LOG.warn("Some files in {} could not be deleted", work)
-                val stages = run.stages.map { if (it.status == StageStatus.WAITING || it.status == StageStatus.RUNNING) it.copy(status = StageStatus.SKIPPED) else it }
-                run = run.copy(status = status, reason = reason, stages = stages, finishedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS))
+                run = run.copy(status = status, reason = reason, stages = run.stages.ended(), finishedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS))
                 store.update(run)
                 emit(RunEvent.Finished(status, reason))
             }
