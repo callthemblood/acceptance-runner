@@ -1,11 +1,14 @@
 package dev.runner.tests
 
 import dev.runner.config.FolderConfig
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import java.nio.file.Path
 
+@Serializable
 sealed interface Selection {
-    data object All : Selection
-    data class Names(val names: List<String>) : Selection
+    @Serializable @SerialName("all") data object All : Selection
+    @Serializable @SerialName("names") data class Names(val names: List<String>) : Selection
 }
 
 /** [resultsGlob] is relative to the folder, or absolute. */
