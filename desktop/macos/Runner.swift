@@ -84,7 +84,7 @@ final class Server {
         FileManager.default.createFile(atPath: logFile.path, contents: nil)
         let log = try FileHandle(forWritingTo: logFile)
         process.executableURL = resources.appendingPathComponent("runtime/bin/java")
-        process.arguments = ["-Xmx512m", "-cp", resources.appendingPathComponent("server/*").path, "dev.runner.MainKt", "--no-open", "--attached"]
+        process.arguments = ["-Xmx512m", "--enable-native-access=ALL-UNNAMED", "-cp", resources.appendingPathComponent("server/*").path, "dev.runner.MainKt", "--no-open", "--attached"]
         process.environment = environment
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         process.standardInput = input

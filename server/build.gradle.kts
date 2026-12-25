@@ -37,7 +37,10 @@ kotlin {
     }
 }
 
-application { mainClass = "dev.runner.MainKt" }
+application {
+    mainClass = "dev.runner.MainKt"
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
+}
 
 tasks.test {
     useJUnitPlatform()

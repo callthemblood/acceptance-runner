@@ -37,7 +37,7 @@ button.secondary, .button.secondary { background: transparent; color: #8fd0d4; }
 button.danger { background: transparent; color: #f0a08e; border-color: #e07a64; }
 button:disabled { opacity: .55; cursor: default; }
 label.field { display: flex; flex-direction: column; gap: 4px; }
-input:not([type=checkbox]), select, textarea { font: inherit; width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--well); color: var(--ink); }
+input:not([type=checkbox]), select, textarea { font: inherit; width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 6px; background-color: var(--well); color: var(--ink); }
 [aria-invalid=true] { border-color: var(--bad) !important; }
 label.check { display: flex; gap: 10px; align-items: center; min-height: 44px; }
 input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
@@ -68,3 +68,6 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 .shot { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
 @media (max-width: 760px) { main { padding: 20px 16px; } .top { padding: 8px 16px 0; } .top nav { order: 1; flex: 1 0 100%; } .top nav a { padding: 10px 2px; white-space: nowrap; } }
 button.link { min-height: 28px; padding: 0; border: 0; background: none; color: var(--link); text-decoration: underline; text-align: left; justify-content: flex-start; font-weight: 400; }
+
+/* Safari and the Mac application draw their own small list otherwise. */
+select { appearance: none; padding-right: 36px; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23a3aab5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 14px center; }
