@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push: { branches: [main] }
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build and test the server and the interface
+        run: ./gradlew build :server:installDist
+      - name: Install the end-to-end tests
+        run: npm --prefix e2e ci
+      - name: Run both example projects end to end
+        run: npm --prefix e2e test
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: reports
+          path: |
+            server/build/reports/tests
+            e2e/test-results

@@ -1,0 +1,18 @@
+# {repos} is replaced by examples/prepare.sh. In your own file use an address such as git@github.com:demo/tracker.git.
+project: Demo tracker
+repos:
+  tracker: { url: "{repos}/tracker", branch: main }
+folders:
+  app:
+    repo: tracker
+    path: /
+    use: app
+    build: npm ci && npm run build
+    start: by-tests
+  acceptance:
+    repo: tracker
+    path: test/acceptance
+    use: tests
+    framework: playwright
+    install: npm ci
+    run: npx playwright test

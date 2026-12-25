@@ -1,0 +1,22 @@
+# {repos} is replaced by examples/prepare.sh. In your own file use an address such as git@github.com:demo/shop.git.
+project: Demo shop
+repos:
+  app: { url: "{repos}/app", branch: main }
+  tests: { url: "{repos}/tests", branch: main }
+folders:
+  app: { repo: app, path: /, use: app }
+  tests:
+    repo: tests
+    path: /
+    use: tests
+    framework: selenium
+    run: ./gradlew test --tests {filter}
+    results: build/test-results/**/*.xml
+    artifacts: build/screenshots
+environments:
+  local:
+    folder: app
+    start: docker compose up -d --build
+    stop: docker compose down -v
+    ready: http://localhost:8180
+    timeout: 5m

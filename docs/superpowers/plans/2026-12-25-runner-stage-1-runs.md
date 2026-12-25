@@ -49,6 +49,11 @@
 - **Новий ран.** `POST /runs` має `confirmed`; `environment` може бути `null`, коли застосунок запускають тести.
 - **Історія.** `GET /runs` повертає новіші рани першими, з `counts {passed, new, known, flaky, skipped}`.
 - **Коди помилок** у полі `error`: `commands_not_approved` (409, `commands`, `hash`), `confirmation_required` (409), `config_changed` (409, `text`, `hash`), `invalid_config` (422, `errors`), `git` (502), `not_found` (404). Завжди є `message`.
+- **Maven.** Для `-Dtest=` метод стоїть після `#` (`A#x`), бо Surefire читає `A.x` як назву класу.
+- **Compose.** Runner не стартує, якщо команди задають свою назву проєкту Compose або том у файлі має сталу назву: інакше `down -v` дістався б до даних користувача.
+- **Змінні команд.** Крім `RUNNER_DIR_<ПАПКА>`, команди отримують `RUNNER_URL` (адреса середовища) і `RUNNER_RUN_ID`.
+- **Нестабільні тести.** У списку лише тести, результат яких змінився щонайменше двічі: одна зміна означає, що тест зламали або полагодили.
+- **Код `invalid_request`** (400): запит не можна виконати, причина в `message`.
 - **Шлях до проєкту.** Якщо `runner.yaml` ще немає, `POST /projects` створює його.
 
 ## Структура
@@ -113,7 +118,7 @@ object ConfigParser { fun parse(text: String): ParseResult }
 
 YAML-ключі в `snake_case` (`page_objects`, `env_file`, `known_failures`). Розділ `release` парсер приймає й ігнорує до етапу 3.
 
-- [ ] **Step 1: Написати тести, що падають.** Обидва приклади YAML зі специфікації (з доданим `framework`) дають `Ok`. Окремі тести на `Invalid`:
+- [x] **Step 1: Написати тести, що падають.** Обидва приклади YAML зі специфікації (з доданим `framework`) дають `Ok`. Окремі тести на `Invalid`:
 
 ```kotlin
 @Test fun `unknown repo names the folder and line`() {
@@ -129,10 +134,10 @@ YAML-ключі в `snake_case` (`page_objects`, `env_file`, `known_failures`). 
 @Test fun `release section is accepted`() = assertIs<ParseResult.Ok>(parse(specExample))
 ```
 
-- [ ] **Step 2:** `./gradlew :server:test --tests '*ConfigParserTest'`. Очікувано: FAIL, немає `ConfigParser`.
-- [ ] **Step 3:** Реалізувати типи й `ConfigParser.parse`. Рядок помилки брати з розташування вузла kaml. Невідоме поле є помилкою, крім усього в `release`.
-- [ ] **Step 4:** Та сама команда. Очікувано: PASS.
-- [ ] **Step 5:** `git commit -m "Read and validate runner.yaml"`
+- [x] **Step 2:** `./gradlew :server:test --tests '*ConfigParserTest'`. Очікувано: FAIL, немає `ConfigParser`.
+- [x] **Step 3:** Реалізувати типи й `ConfigParser.parse`. Рядок помилки брати з розташування вузла kaml. Невідоме поле є помилкою, крім усього в `release`.
+- [x] **Step 4:** Та сама команда. Очікувано: PASS.
+- [x] **Step 5:** `git commit -m "Read and validate runner.yaml"`
 
 ### Task 2: Розпізнавання папок
 
@@ -146,7 +151,7 @@ data class FolderSuggestion(val path: String, val kind: String, val reason: Stri
 class FolderScanner { fun scan(root: Path, repo: String): List<FolderSuggestion> }   // відсортовано за path, корінь "/" перший
 ```
 
-- [ ] **Step 1: Написати тести, що падають** на тимчасових папках:
+- [x] **Step 1: Написати тести, що падають** на тимчасових папках:
 
 | Дерево | Очікування |
 |---|---|
@@ -160,9 +165,9 @@ class FolderScanner { fun scan(root: Path, repo: String): List<FolderSuggestion>
 | `node_modules/x/playwright.config.ts`, папка з `.gitignore` | немає в результаті |
 | символічне посилання на батьківську папку | сканування завершується, посилання пропущене |
 
-- [ ] **Step 2:** `./gradlew :server:test --tests '*FolderScannerTest'`. Очікувано: FAIL.
-- [ ] **Step 3:** Реалізувати. Список файлів: `git ls-files` (у розгорнутому коміті він уже враховує `.gitignore`), якщо це не git, обхід без посилань і `node_modules`.
-- [ ] **Step 4:** Очікувано: PASS. **Step 5:** `git commit -m "Suggest how to use repository folders"`
+- [x] **Step 2:** `./gradlew :server:test --tests '*FolderScannerTest'`. Очікувано: FAIL.
+- [x] **Step 3:** Реалізувати. Список файлів: `git ls-files` (у розгорнутому коміті він уже враховує `.gitignore`), якщо це не git, обхід без посилань і `node_modules`.
+- [x] **Step 4:** Очікувано: PASS. **Step 5:** `git commit -m "Suggest how to use repository folders"`
 
 ### Task 3: Зовнішні команди та git
 
@@ -186,7 +191,7 @@ class GitClient(home: Path, processes: ProcessRunner) {
 }
 ```
 
-- [ ] **Step 1: Написати тести, що падають:** рядки приходять по черзі; код виходу повертається; `stop()` зупиняє дочірній `sleep 60`; секрет `s3cret-value` у виводі стає `***`. Git-тести працюють із локальним bare-репозиторієм: гілки; SHA; розгортання старого коміту після нових; `GitException("Branch \"x\" was not found.")`.
+- [x] **Step 1: Написати тести, що падають:** рядки приходять по черзі; код виходу повертається; `stop()` зупиняє дочірній `sleep 60`; секрет `s3cret-value` у виводі стає `***`. Git-тести працюють із локальним bare-репозиторієм: гілки; SHA; розгортання старого коміту після нових; `GitException("Branch \"x\" was not found.")`.
 
 ```kotlin
 @Test fun `git never waits for a password`() = runTest(timeout = 20.seconds) {
@@ -195,9 +200,9 @@ class GitClient(home: Path, processes: ProcessRunner) {
 }
 ```
 
-- [ ] **Step 2:** Запустити обидва класи. Очікувано: FAIL.
-- [ ] **Step 3:** Реалізувати. Git: `clone --mirror`, далі `fetch --prune`; назва дзеркала це SHA-256 адреси. Середовище `GIT_TERMINAL_PROMPT=0`, `GIT_SSH_COMMAND=ssh -o BatchMode=yes`, аргументи передавати масивом, перед адресою `--`. Повідомлення без доступу: `Git has no access to <url>. Check the key or sign-in on this computer.`
-- [ ] **Step 4:** Очікувано: PASS. **Step 5:** `git commit -m "Run external commands and check out commits"`
+- [x] **Step 2:** Запустити обидва класи. Очікувано: FAIL.
+- [x] **Step 3:** Реалізувати. Git: `clone --mirror`, далі `fetch --prune`; назва дзеркала це SHA-256 адреси. Середовище `GIT_TERMINAL_PROMPT=0`, `GIT_SSH_COMMAND=ssh -o BatchMode=yes`, аргументи передавати масивом, перед адресою `--`. Повідомлення без доступу: `Git has no access to <url>. Check the key or sign-in on this computer.`
+- [x] **Step 4:** Очікувано: PASS. **Step 5:** `git commit -m "Run external commands and check out commits"`
 
 ### Task 4: Команда фреймворку й розбір результатів
 
@@ -216,7 +221,7 @@ data class TestResult(val name: String, val status: TestStatus, val seconds: Dou
 object JUnitReport { fun read(files: List<Path>): List<TestResult> }   // name: "Class.method" або "file › title"
 ```
 
-- [ ] **Step 1: Написати тести, що падають:**
+- [x] **Step 1: Написати тести, що падають:**
 
 ```kotlin
 // selenium, run = "./gradlew test --tests {filter}"
@@ -234,8 +239,8 @@ All                      -> "npm test -- --reporter=list,junit"
 
 `JUnitReport`: `failure` і `error` дають FAILED; `cause` це перший рядок повідомлення; `[[ATTACHMENT|path]]` із `system-out` потрапляє в `attachments`; пошкоджений файл дає `ReportException` з назвою файлу; зовнішня XML-сутність не читається.
 
-- [ ] **Step 2:** Очікувано: FAIL. **Step 3:** Реалізувати. Правило `{filter}`: якщо він окремий аргумент, повторюється разом із попередньою опцією; якщо частина аргументу, назви з'єднуються комою; для `All` прибирається разом з опцією.
-- [ ] **Step 4:** Очікувано: PASS. **Step 5:** `git commit -m "Build test commands and read JUnit results"`
+- [x] **Step 2:** Очікувано: FAIL. **Step 3:** Реалізувати. Правило `{filter}`: якщо він окремий аргумент, повторюється разом із попередньою опцією; якщо частина аргументу, назви з'єднуються комою; для `All` прибирається разом з опцією.
+- [x] **Step 4:** Очікувано: PASS. **Step 5:** `git commit -m "Build test commands and read JUnit results"`
 
 ### Task 5: Сховище та класифікація падінь
 
@@ -262,9 +267,9 @@ class ProjectStore { fun add(configPath: Path): Project; fun list(): List<Projec
 
 `refs` у `RunRequest`: ключ це папка з `folders`, значення гілка. Так тести можуть іти з іншої гілки того ж репозиторію.
 
-- [ ] **Step 1: Написати тести, що падають:** ран і результати читаються після повторного відкриття бази; порівняння двох ранів показує лише змінені тести; `flaky` рахує зміни результату. Класифікація: KNOWN, коли збігається тест і початок причини; та сама назва з іншою причиною дає NEW; FLAKY, коли тест проходив на тому ж наборі SHA; на інших SHA дає NEW. Retention: файли рану, старшого за 30 днів, видалені, результати на місці, активний ран не зачеплений.
-- [ ] **Step 2:** Очікувано: FAIL. **Step 3:** Реалізувати на JDBC. **Step 4:** Очікувано: PASS.
-- [ ] **Step 5:** `git commit -m "Store runs and label failures"`
+- [x] **Step 1: Написати тести, що падають:** ран і результати читаються після повторного відкриття бази; порівняння двох ранів показує лише змінені тести; `flaky` рахує зміни результату. Класифікація: KNOWN, коли збігається тест і початок причини; та сама назва з іншою причиною дає NEW; FLAKY, коли тест проходив на тому ж наборі SHA; на інших SHA дає NEW. Retention: файли рану, старшого за 30 днів, видалені, результати на місці, активний ран не зачеплений.
+- [x] **Step 2:** Очікувано: FAIL. **Step 3:** Реалізувати на JDBC. **Step 4:** Очікувано: PASS.
+- [x] **Step 5:** `git commit -m "Store runs and label failures"`
 
 ### Task 6: Середовище
 
@@ -281,7 +286,7 @@ class EnvironmentManager(processes: ProcessRunner, http: ReadinessProbe) {
 }
 ```
 
-- [ ] **Step 1: Написати тести, що падають** із підставною командою замість Docker, яка пише своє середовище у файл:
+- [x] **Step 1: Написати тести, що падають** із підставною командою замість Docker, яка пише своє середовище у файл:
 
 ```kotlin
 @Test fun `compose uses a project name of its own`() = assertEquals("runner-42", envSeenByStart["COMPOSE_PROJECT_NAME"])
@@ -292,8 +297,8 @@ class EnvironmentManager(processes: ProcessRunner, http: ReadinessProbe) {
 
 Також: готовність за кодом 2xx; тайм-аут дає `The application did not respond within 1s.`; якщо команда впала, `stop` усе одно виконується; `url` без `start` нічого не запускає.
 
-- [ ] **Step 2:** Очікувано: FAIL. **Step 3:** Реалізувати. **Step 4:** Очікувано: PASS.
-- [ ] **Step 5:** `git commit -m "Start and stop the application safely"`
+- [x] **Step 2:** Очікувано: FAIL. **Step 3:** Реалізувати. **Step 4:** Очікувано: PASS.
+- [x] **Step 5:** `git commit -m "Start and stop the application safely"`
 
 ### Task 7: Виконання рану
 
@@ -307,7 +312,7 @@ sealed interface RunEvent { data class StageChanged(val state: StageState); data
 class RunExecutor { suspend fun execute(run: Run, config: ProjectConfig, emit: (RunEvent) -> Unit): Run }   // скасування корутини = Stop
 ```
 
-- [ ] **Step 1: Написати тести, що падають** на локальних git-репозиторіях і командах `sh`:
+- [x] **Step 1: Написати тести, що падають** на локальних git-репозиторіях і командах `sh`:
 
 | Ситуація | Статус і причина |
 |---|---|
@@ -322,9 +327,9 @@ class RunExecutor { suspend fun execute(run: Run, config: ProjectConfig, emit: (
 
 Окремі тести: дві папки одного репозиторію на одній гілці мають один SHA й одну копію; тести з іншої гілки дають другу копію; за `start: by-tests` середовище не піднімається; репозиторії лежать поруч як `work/<runId>/<ключ repo>`, а кожна команда отримує `RUNNER_DIR_<ПАПКА>` (наприклад, `RUNNER_DIR_WEB`), щоб Compose одного репозиторію знаходив інший; `env_file` (шлях на комп'ютері) передається змінними й копіюється в папку як `.env`, якщо його там немає, бо у свіжому коміті цього файлу не буває.
 
-- [ ] **Step 2:** Очікувано: FAIL.
-- [ ] **Step 3:** Реалізувати. Порядок: fetch і SHA всіх репозиторіїв, розгортання, `build`, середовище, `install`, тести, збір звіту й вкладень у `runs/<id>/`, класифікація, прибирання `work/<id>` у `NonCancellable`. Лог пишеться у файл і в події.
-- [ ] **Step 4:** Очікувано: PASS. **Step 5:** `git commit -m "Execute a run from branches to report"`
+- [x] **Step 2:** Очікувано: FAIL.
+- [x] **Step 3:** Реалізувати. Порядок: fetch і SHA всіх репозиторіїв, розгортання, `build`, середовище, `install`, тести, збір звіту й вкладень у `runs/<id>/`, класифікація, прибирання `work/<id>` у `NonCancellable`. Лог пишеться у файл і в події.
+- [x] **Step 4:** Очікувано: PASS. **Step 5:** `git commit -m "Execute a run from branches to report"`
 
 ### Task 8: Черга
 
@@ -337,8 +342,8 @@ class CommandsNotApproved(val commands: List<String>, val hash: String) : Except
 class RunQueue { fun submit(r: RunRequest): Run; fun stop(id: Long); fun events(id: Long): Flow<RunEvent>; fun start(scope: CoroutineScope) }
 ```
 
-- [ ] **Step 1: Написати тести, що падають:** два рани ніколи не йдуть одночасно, порядок збережений; зупинка рану в черзі прибирає його без запуску; після перезапуску QUEUED виконується, RUNNING стає INTERRUPTED і для нього викликано `cleanUp`; зміна будь-якої команди в `runner.yaml` дає `CommandsNotApproved`, після `approve` ран приймається; середовище з `confirm: true` без підтвердження відхиляється.
-- [ ] **Step 2:** FAIL. **Step 3:** Реалізувати: одна корутина-виконавець. **Step 4:** PASS. **Step 5:** `git commit -m "Queue runs one at a time"`
+- [x] **Step 1: Написати тести, що падають:** два рани ніколи не йдуть одночасно, порядок збережений; зупинка рану в черзі прибирає його без запуску; після перезапуску QUEUED виконується, RUNNING стає INTERRUPTED і для нього викликано `cleanUp`; зміна будь-якої команди в `runner.yaml` дає `CommandsNotApproved`, після `approve` ран приймається; середовище з `confirm: true` без підтвердження відхиляється.
+- [x] **Step 2:** FAIL. **Step 3:** Реалізувати: одна корутина-виконавець. **Step 4:** PASS. **Step 5:** `git commit -m "Queue runs one at a time"`
 
 ### Task 9: HTTP API
 
@@ -360,8 +365,8 @@ class RunQueue { fun submit(r: RunRequest): Run; fun stop(id: Long); fun events(
 | GET | `/runs/{id}/files/{path}` | скриншот або trace |
 | GET | `/runs/compare?a=&b=`, `/projects/{id}/flaky` | порівняння, нестабільні тести |
 
-- [ ] **Step 1: Написати тести, що падають:** успішний шлях кожного запиту; PUT зі старим `baseHash` дає 409, файл не змінений; PUT із помилкою дає 422 і номер рядка, файл не змінений; `files/../runner.db` дає 404; запит із чужим `Host` або `Origin` дає 403; POST без `Content-Type: application/json` дає 415; команди без схвалення дають 409 зі списком команд.
-- [ ] **Step 2:** FAIL. **Step 3:** Реалізувати. `Main` відкриває `http://127.0.0.1:7070` у браузері, якщо немає `--no-open`. **Step 4:** PASS. **Step 5:** `git commit -m "Serve the local API"`
+- [x] **Step 1: Написати тести, що падають:** успішний шлях кожного запиту; PUT зі старим `baseHash` дає 409, файл не змінений; PUT із помилкою дає 422 і номер рядка, файл не змінений; `files/../runner.db` дає 404; запит із чужим `Host` або `Origin` дає 403; POST без `Content-Type: application/json` дає 415; команди без схвалення дають 409 зі списком команд.
+- [x] **Step 2:** FAIL. **Step 3:** Реалізувати. `Main` відкриває `http://127.0.0.1:7070` у браузері, якщо немає `--no-open`. **Step 4:** PASS. **Step 5:** `git commit -m "Serve the local API"`
 
 ### Task 10: Оболонка інтерфейсу й New run
 
@@ -402,13 +407,13 @@ it('keeps comments and the release section', () => {
 
 **Files:** Create `examples/selenium-multi/{app,tests}`, `examples/playwright-mono/`, `e2e/stage1.spec.ts`, `.github/workflows/ci.yml`; Modify `README.md`
 
-- [ ] **Step 1: Написати сценарії, що падають.** Перед ними скрипт створює локальні git-репозиторії з `examples/`. Сценарії Playwright проти запущеного Runner:
+- [x] **Step 1: Написати сценарії, що падають.** Перед ними скрипт створює локальні git-репозиторії з `examples/`. Сценарії Playwright проти запущеного Runner:
   1. два репозиторії, Selenium, Docker Compose: ран зелений, результати видно в History;
   2. один репозиторій, Playwright із `webServer`: папки розпізнані, збережені, ран зелений;
   3. гілка `broken` у кожному прикладі: одне нове падіння зі скриншотом;
   4. `Stop` під час тестів: статус STOPPED, `docker ps` без контейнерів `runner-*`.
-- [ ] **Step 2:** `npx playwright test --config e2e`. FAIL. **Step 3:** Додати приклади й виправити знайдене. **Step 4:** PASS, також `./gradlew build`.
-- [ ] **Step 5:** README: що це, вимоги (JDK 21, git; Docker і Node за потреби), запуск `./gradlew run`, приклад `runner.yaml`.
-- [ ] **Step 6:** `git commit -m "Prove both example projects end to end"`
+- [x] **Step 2:** `npx playwright test --config e2e`. FAIL. **Step 3:** Додати приклади й виправити знайдене. **Step 4:** PASS, також `./gradlew build`.
+- [x] **Step 5:** README: що це, вимоги (JDK 21, git; Docker і Node за потреби), запуск `./gradlew run`, приклад `runner.yaml`.
+- [x] **Step 6:** `git commit -m "Prove both example projects end to end"`
 
 Етап готовий, коли обидва приклади працюють лише через `runner.yaml`, без змін у коді Runner.
