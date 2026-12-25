@@ -12,8 +12,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -91,7 +92,7 @@ class RunQueueTest {
         projects.add(file, "Demo")
         queue = RunQueue(store, projects, work)
     }
-    @AfterTest fun close() { scope.cancel(); db.close() }
+    @AfterTest fun close() { runBlocking { scope.coroutineContext.job.cancelAndJoin() }; db.close() }
 
     private fun approve() = projects.approve(1, ConfigFile(file).read().valid().commandsHash())
     private fun request(environment: String? = "local", confirmed: Boolean = false, tests: String = "e2e", refs: Map<String, String> = mapOf("web" to "develop", "e2e" to "main")) =

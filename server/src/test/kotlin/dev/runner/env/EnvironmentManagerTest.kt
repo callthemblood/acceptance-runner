@@ -72,7 +72,7 @@ class EnvironmentManagerTest {
             while (!dir.resolve("started").exists()) delay(20)
             var calls = 0
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", java.net.URI(url).port), 0)
-            server.createContext("/") { it.sendResponseHeaders(if (++calls < 3) 503 else 204, -1); it.close(); dir.resolve("calls").writeText("$calls") }
+            server.createContext("/") { dir.resolve("calls").writeText("${++calls}"); it.sendResponseHeaders(if (calls < 3) 503 else 204, -1); it.close() }
             server.start(); servers += server
         }
         start(EnvironmentConfig(start = "touch started", ready = url))
