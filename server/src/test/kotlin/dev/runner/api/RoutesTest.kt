@@ -112,7 +112,7 @@ class RoutesTest : ApiTest() {
         val id = finishedRun()
         val run = get("/runs/$id")
         assertEquals("FAILED", run.string("status")); assertEquals("""{"passed":1,"new":1,"known":0,"flaky":0,"skipped":0}""", run["counts"].toString())
-        assertEquals(setOf("id", "projectId", "status", "reason", "testsFolder", "environment", "refs", "stages", "counts", "createdAt", "finishedAt", "chosenTests", "expectedTests", "origin", "averageSeconds"), run.obj.keys)
+        assertEquals(setOf("id", "projectId", "status", "reason", "testsFolder", "environment", "refs", "stages", "counts", "createdAt", "finishedAt", "chosenTests", "expectedTests", "origin", "averageSeconds", "target", "times"), run.obj.keys)
         assertEquals(JsonNull, run["environment"])
         assertEquals(listOf(run.json), get("/runs?project=1&tests=e2e&branch=main&days=7").json.jsonArray.toList())
         assertEquals(emptyList(), get("/runs?branch=other").list)
@@ -196,7 +196,7 @@ class RoutesTest : ApiTest() {
         file.writeText(file.readText().replace("folders:\n", "folders:\n  web: { repo: mono, path: web, use: app }\n") + "presets: [{ name: Quick, tests: e2e }]\ncoverage_links: [{ test: demo.T.x, page: /a }]\n")
         repo.commit("web/src/r.ts" to "const r: Routes = [{ path: 'a', component: AComponent }];", "e2e/T.kt" to "package demo\nclass T { @Test fun x() { ping() }\n @Test fun y() { ping() } }")
         addProject(); approve()
-        assertEquals("""[{"name":"Quick","tests":"e2e","environment":null,"branches":{},"schedule":null,"days":["mon","tue","wed","thu","fri","sat","sun"],"next":null}]""", get("/projects/1/presets").text)
+        assertEquals("""[{"name":"Quick","tests":"e2e","environment":null,"branches":{},"target":null,"schedule":null,"days":["mon","tue","wed","thu","fri","sat","sun"],"next":null}]""", get("/projects/1/presets").text)
         assertEquals("Quick", post("/projects/1/presets/start", """{ "name": "Quick" }""").string("origin"))
         assertEquals("null", get("/projects/1/coverage")["coverage"].toString())
         val scanned = post("/projects/1/coverage/scan")
@@ -204,4 +204,34 @@ class RoutesTest : ApiTest() {
         assertEquals("""[{"name":"demo.T.x","via":"manual"}]""", scanned["coverage"].jsonObject.getValue("pages").jsonArray.single().jsonObject.getValue("tests").toString())
         assertEquals(scanned.json, get("/projects/1/coverage").json)
     }
+
+    @Test fun `a new project is suggested, made and checked`() = api {
+        val found = post("/setup/repository", """{ "url": "${repo.url}" }""")
+        assertEquals("main", found.string("branch"))
+        assertEquals(listOf("web"), found["folders"].jsonArray.map { it.jsonObject.getValue("path").jsonPrimitive.content })
+        val text = file.readText().replace("Demo", "My shop")
+        val made = post("/setup/project", kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive("My shop!")); put("text", kotlinx.serialization.json.JsonPrimitive(text)) }.toString())
+        assertEquals(201, made.status)
+        assertEquals("$home/projects/my-shop/runner.yaml", made.string("configPath"))
+        assertEquals(422, post("/setup/project", """{ "name": "x", "text": "project: [" }""").status)
+        val checks = get("/projects/1/check").list.associate { it.getValue("name").jsonPrimitive.content to it.getValue("status").jsonPrimitive.content }
+        assertEquals("OK", checks["Repository mono"]); assertEquals("OK", checks["Folder e2e"]); assertEquals("WARN", checks["Repeating single tests"])
+    }
+
+    @Test fun `changes since the last green run and the report as a file`() = api {
+        val report = file("report.txt")
+        repo.commit("e2e/report.txt" to "<testsuite><testcase classname='A' name='x'/></testsuite>")
+        val green = finishedRun()
+        repo.commit("web/a.txt" to "1"); repo.commit("e2e/report.txt" to report)
+        val red = finishedRun()
+        val changes = get("/runs/$red/changes")
+        assertEquals("$green", changes.string("since"))
+        assertEquals(1, changes["folders"].jsonArray.single().jsonObject.getValue("commits").jsonArray.size)
+        val html = get("/runs/$red/report.html")
+        assertContains(html.response.headers["Content-Disposition"]!!, "Demo-run-$red.html")
+        assertContains(html.text, "Boom"); assertContains(html.text, "All tests")
+        assertFalse("<script" in html.text)
+    }
+
+    private fun file(name: String) = repo.dir.resolve("e2e/$name").readText()
 }

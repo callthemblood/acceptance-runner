@@ -13,7 +13,7 @@ import java.time.LocalTime
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-val FRAMEWORKS = listOf("selenium", "playwright")
+val FRAMEWORKS = listOf("selenium", "playwright", "appium")
 
 object ConfigParser {
     fun parse(text: String): ParseResult {
@@ -78,7 +78,7 @@ private fun Section.folder(repos: Set<String>): FolderConfig {
         repo = repo, path = path, use = use, build = text("build"), start = start, pages = text("pages"),
         framework = framework, install = text("install"), run = if (tests) required("run") else text("run"),
         results = inside("results"), artifacts = inside("artifacts"), pageObjects = inside("page_objects"),
-        testId = text("test_id"), traceAlways = always("trace"),
+        testId = text("test_id"), targets = texts("targets"), traceAlways = always("trace"),
         envFile = text("env_file"), secrets = secrets(),
     )
 }
@@ -106,6 +106,7 @@ private fun Section.preset(folders: Map<String, FolderConfig>, environments: Map
     val environment = text("environment")
     if (environment != null && environment !in environments) error("environment", "Environment \"$environment\" is not defined in environments.")
     val branches = pairs("branches")
+    val target = text("target")
     branches.keys.firstOrNull { it !in folders }?.let { error("branches", "Folder \"$it\" is not defined in folders.") }
     val schedule = text("schedule")?.let { value ->
         Regex("""([01]?\d|2[0-3]):([0-5]\d)""").matchEntire(value)?.destructured?.let { (hour, minute) -> LocalTime.of(hour.toInt(), minute.toInt()) }
@@ -115,7 +116,7 @@ private fun Section.preset(folders: Map<String, FolderConfig>, environments: Map
     val days = texts("days").mapNotNull { day ->
         DayOfWeek.entries.firstOrNull { it.name.take(3).equals(day, ignoreCase = true) } ?: null.also { error("days", "Days are mon, tue, wed, thu, fri, sat and sun.") }
     }
-    return Preset(name, tests, environment, branches, schedule, if (days.isEmpty()) DayOfWeek.entries.toSet() else days.toSet())
+    return Preset(name, tests, environment, branches, schedule, if (days.isEmpty()) DayOfWeek.entries.toSet() else days.toSet(), target)
 }
 
 private fun Section.address(field: String): String? = text(field)?.also {

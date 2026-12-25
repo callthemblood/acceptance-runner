@@ -36,11 +36,11 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
             projectId = request.projectId, testsFolder = request.testsFolder, environment = request.environment, selection = request.selection,
             refs = request.refs.toSortedMap().map { (folder, branch) -> FolderRef(folder, branch, request.commits[folder]) },
             status = RunStatus.QUEUED, reason = null, stages = Stage.entries.map { StageState(it, StageStatus.WAITING) },
-            createdAt = clock().truncatedTo(ChronoUnit.MILLIS), finishedAt = null, origin = request.origin,
+            createdAt = clock().truncatedTo(ChronoUnit.MILLIS), finishedAt = null, origin = request.origin, target = request.target,
         )
         db.update(
-            "INSERT INTO runs (id, project_id, status, tests_folder, environment, selection, stages, created_at, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            run.id, run.projectId, run.status.name, run.testsFolder, run.environment, Json.encodeToString(run.selection), Json.encodeToString(run.stages), run.createdAt.toEpochMilli(), run.origin,
+            "INSERT INTO runs (id, project_id, status, tests_folder, environment, selection, stages, created_at, origin, target) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            run.id, run.projectId, run.status.name, run.testsFolder, run.environment, Json.encodeToString(run.selection), Json.encodeToString(run.stages), run.createdAt.toEpochMilli(), run.origin, run.target,
         )
         saveRefs(run)
         run
@@ -125,9 +125,9 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
     /** Tests that both passed and failed on the same commits in the same environment, where only chance can make the difference. */
     fun flaky(projectId: Long, lastRuns: Int = 30, sameApplication: (Run) -> Boolean = { true }): List<FlakyTest> {
         val runs = db.query(
-            "SELECT id, tests_folder, COALESCE(environment, ''), commits FROM runs WHERE project_id = ? AND commits IS NOT NULL AND id IN (SELECT run_id FROM results) ORDER BY id DESC LIMIT ?", projectId, lastRuns,
+            "SELECT id, tests_folder, COALESCE(environment, '') || ' ' || COALESCE(target, ''), commits FROM runs WHERE project_id = ? AND commits IS NOT NULL AND id IN (SELECT run_id FROM results) ORDER BY id DESC LIMIT ?", projectId, lastRuns,
         ) { it.getLong(1) to Triple(it.getString(2), it.getString(3), it.getString(4)) }
-            .filter { (id) -> get(id)?.let(sameApplication) == true }
+            .filter { (id) -> get(id)?.let { it.times == 1 && sameApplication(it) } == true }
         return runs.reversed().groupBy({ it.second }, { it.first }).values.filter { it.size > 1 }.flatMap { same ->
             same.flatMap { statuses(it).entries }.filter { it.value != TestStatus.SKIPPED }.groupBy({ it.key }, { it.value }).filterValues { it.distinct().size > 1 }.entries
         }.groupBy({ it.key }, { it.value })
@@ -137,7 +137,7 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
 
     /** The last runs with results, newest first, each with the outcome of every test. */
     fun history(projectId: Long, testsFolder: String?, runs: Int): List<Pair<Run, List<TestOutcome>>> =
-        list(RunFilter(project = projectId, tests = testsFolder)).asSequence().map { run -> run to outcomes(run.id) }.filter { it.second.isNotEmpty() }.take(runs).toList()
+        list(RunFilter(project = projectId, tests = testsFolder)).asSequence().filter { it.times == 1 }.map { run -> run to outcomes(run.id) }.filter { it.second.isNotEmpty() }.take(runs).toList()
 
     private fun outcomes(id: Long): List<TestOutcome> = db.query("SELECT name, status, label, seconds, cause FROM results WHERE run_id = ? ORDER BY position", id) {
         TestOutcome(it.getString(1), TestStatus.valueOf(it.getString(2)), it.getString(3)?.let(FailureLabel::valueOf), it.getDouble(4), it.getString(5))
@@ -146,7 +146,12 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
     /** The last run before [run] that ran everything to its end with the same tests folder and environment, and with [sameTests] also with the same test code. */
     fun lastComplete(run: Run, sameTests: Boolean = false): Run? = list(RunFilter(project = run.projectId, tests = run.testsFolder)).firstOrNull {
         fun code(of: Run) = of.refs.firstOrNull { ref -> ref.folder == run.testsFolder }?.sha
-        it.id < run.id && it.environment == run.environment && (!sameTests || code(it) == code(run)) && it.selection is Selection.All && it.expectedTests == null && (it.status == RunStatus.PASSED || it.status == RunStatus.FAILED)
+        it.id < run.id && it.environment == run.environment && it.target == run.target && (!sameTests || code(it) == code(run)) && it.selection is Selection.All && it.expectedTests == null && (it.status == RunStatus.PASSED || it.status == RunStatus.FAILED)
+    }
+
+    /** The last run before [run] in which everything passed, on the same environment and device. */
+    fun lastGreen(run: Run): Run? = list(RunFilter(project = run.projectId, tests = run.testsFolder)).firstOrNull {
+        it.id < run.id && it.status == RunStatus.PASSED && it.selection is Selection.All && it.environment == run.environment && it.target == run.target
     }
 
     fun saveEvidence(id: Long, evidence: Map<String, Evidence>) = db.transaction {
@@ -160,8 +165,8 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
         val commits = commits(run) ?: return emptySet()
         return db.query(
             """SELECT DISTINCT r.name FROM results r JOIN runs u ON u.id = r.run_id
-               WHERE r.status = 'PASSED' AND u.id < ? AND u.project_id = ? AND u.tests_folder = ? AND COALESCE(u.environment, '') = ? AND u.commits = ?""",
-            run.id, run.projectId, run.testsFolder, run.environment.orEmpty(), commits,
+               WHERE r.status = 'PASSED' AND u.id < ? AND u.project_id = ? AND u.tests_folder = ? AND COALESCE(u.environment, '') = ? AND COALESCE(u.target, '') = ? AND u.commits = ?""",
+            run.id, run.projectId, run.testsFolder, run.environment.orEmpty(), run.target.orEmpty(), commits,
         ) { it.getString(1) }.toSet()
     }
 
@@ -194,6 +199,6 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
         selection = Json.decodeFromString(row.getString("selection")), refs = emptyList(), status = RunStatus.valueOf(row.getString("status")),
         reason = row.getString("reason"), stages = Json.decodeFromString(row.getString("stages")), createdAt = Instant.ofEpochMilli(row.getLong("created_at")),
         finishedAt = row.getLong("finished_at").takeIf { !row.wasNull() }?.let(Instant::ofEpochMilli),
-        exitCode = row.getInt("exit_code").takeIf { !row.wasNull() }, expectedTests = row.getInt("expected_tests").takeIf { !row.wasNull() }, origin = row.getString("origin"),
+        exitCode = row.getInt("exit_code").takeIf { !row.wasNull() }, expectedTests = row.getInt("expected_tests").takeIf { !row.wasNull() }, origin = row.getString("origin"), target = row.getString("target"),
     )
 }

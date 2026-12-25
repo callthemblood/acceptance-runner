@@ -58,10 +58,11 @@ private fun FolderConfig.fields(): Map<String, String> = listOf(
     val refs: List<FolderRef>, val stages: List<StageState>, val counts: Counts?, val createdAt: String, val finishedAt: String?,
     /** The number of chosen tests, or null when all ran. */
     val chosenTests: Int?, val expectedTests: Int?, val origin: String?, val averageSeconds: Double?,
+    val target: String?, val times: Int,
 )
 fun Run.toMessage(totals: Totals?) = RunMessage(
     id, projectId, status, reason, testsFolder, environment, refs, stages, totals?.counts, createdAt.toString(), finishedAt?.toString(),
-    (selection as? Selection.Names)?.names?.size, expectedTests, origin, totals?.averageSeconds,
+    (selection as? Selection.Names)?.names?.size, expectedTests, origin, totals?.averageSeconds, target, times,
 )
 
 @Serializable data class ResultMessage(
@@ -71,12 +72,12 @@ fun LabeledResult.toMessage() = with(result) { ResultMessage(name, status, secon
 
 /** [stats] is null when the run has no results. */
 @Serializable data class StatsMessage(val stats: RunStats?)
-@Serializable data class Repeat(val failed: Boolean = false, val names: List<String>? = null, val confirmed: Boolean = false)
+@Serializable data class Repeat(val failed: Boolean = false, val names: List<String>? = null, val confirmed: Boolean = false, val times: Int = 1)
 @Serializable data class StartPreset(val name: String, val confirmed: Boolean = false)
 @Serializable data class ShowTrace(val path: String)
 @Serializable data class ScanCoverage(val branches: Map<String, String> = emptyMap())
 
-@Serializable data class PresetMessage(val name: String, val tests: String, val environment: String?, val branches: Map<String, String>, val schedule: String?, val days: List<String>, val next: String?)
+@Serializable data class PresetMessage(val name: String, val tests: String, val environment: String?, val branches: Map<String, String>, val target: String?, val schedule: String?, val days: List<String>, val next: String?)
 
 @Serializable data class HistoryRun(val id: Long, val status: RunStatus, val createdAt: String, val branch: String?)
 @Serializable data class HistoryOutcome(val status: TestStatus, val label: FailureLabel?, val seconds: Double)

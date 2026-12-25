@@ -12,9 +12,12 @@ import dev.runner.run.RunEvent
 import dev.runner.run.RunLog
 import dev.runner.run.RunStats
 import dev.runner.run.TESTS_LOG
+import dev.runner.run.changes
 import dev.runner.run.isBelow
 import dev.runner.run.relabel
+import dev.runner.run.shareReport
 import dev.runner.store.RunFilter
+import dev.runner.tests.TestStatus
 import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -25,6 +28,7 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondFile
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.get
@@ -92,14 +96,24 @@ fun Route.runRoutes(app: App) {
         val run = run(app)
         call.respond(BugReport.of(app.runs, run, config(app, run), call.request.queryParameters["test"]))
     }
+    get("/runs/{id}/changes") { val run = run(app); call.respond(changes(app.runs, app.git, run, config(app, run))) }
+    get("/runs/{id}/report.html") {
+        val run = run(app); val config = config(app, run); val results = app.runs.results(run.id)
+        val project = app.projects.get(run.projectId)?.name ?: "Project"
+        val bugs = if (results.any { it.result.status == TestStatus.FAILED }) BugReport.of(app.runs, run, config, null) else null
+        val html = withContext(Dispatchers.IO) { shareReport(project, run, results, RunStats.of(run, results, app.runs.evidence(run.id), null), bugs, changes(app.runs, app.git, run, config), folder(app, run).resolve("files")) }
+        val name = "${project.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-').ifEmpty { "run" }}-run-${run.id}.html"
+        call.response.header(HttpHeaders.ContentDisposition, ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, name).toString())
+        call.respondText(html, ContentType.Text.Html)
+    }
     post("/runs/{id}/relabel") {
         val run = run(app)
         call.respond(message(app, relabel(app.runs, run, config(app, run) ?: throw InvalidRequest("runner.yaml has an error."))))
     }
     post("/runs/{id}/repeat") {
         val run = run(app)
-        val (failed, names, confirmed) = call.receive<Repeat>()
-        call.respond(HttpStatusCode.Created, message(app, if (failed) app.queue.repeatFailed(run.id, confirmed) else app.queue.repeat(run.id, names, confirmed)))
+        val (failed, names, confirmed, times) = call.receive<Repeat>()
+        call.respond(HttpStatusCode.Created, message(app, if (failed) app.queue.repeatFailed(run.id, confirmed) else app.queue.repeat(run.id, names, confirmed, times)))
     }
     post("/runs/{id}/trace") {
         val file = file(app, run(app), call.receive<ShowTrace>().path)

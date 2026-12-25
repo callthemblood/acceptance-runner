@@ -3,10 +3,26 @@ package dev.runner.run
 import dev.runner.store.RunStore
 import dev.runner.tests.Selection
 import dev.runner.tests.TestStatus
+import dev.runner.tests.withoutNumber
 
 /** What a finished test command means for the run. Used again when the user marks tests afterwards. */
 data class Verdict(val status: RunStatus, val reason: String?) {
     companion object {
+        /** For tests that ran many times on the same commits, to see whether they can be relied on. */
+        fun ofStability(results: List<LabeledResult>, times: Int): Verdict {
+            val ran = results.filter { it.result.status != TestStatus.SKIPPED }.groupBy { it.result.name.withoutNumber() }
+            if (ran.isEmpty()) return Verdict(RunStatus.ERROR, NONE)
+            val failures = ran.mapValues { (_, all) -> all.count { it.result.status == TestStatus.FAILED } }
+            val short = ran.values.minOf { it.size }
+            val broken = ran.count { (name, all) -> failures.getValue(name) == all.size }; val flaky = failures.count { it.value > 0 } - broken
+            return when {
+                ran.size == 1 && flaky + broken > 0 -> Verdict(RunStatus.FAILED, "${if (flaky > 0) "Flaky" else "Broken"}: failed ${failures.values.single()} of $short times on the same commits.")
+                flaky + broken > 0 -> Verdict(RunStatus.FAILED, "Of ${ran.size} tests, $flaky flaky and $broken broken.")
+                short < times -> Verdict(RunStatus.ERROR, "Only $short of $times repeats ran.")
+                else -> Verdict(RunStatus.PASSED, "Stable: passed $times of $times times.")
+            }
+        }
+
         /** [expected]: how many tests there should have been, when fewer have a result. [note]: something to know that does not change the verdict. */
         fun of(code: Int, results: List<LabeledResult>, expected: Int?, note: String? = null): Verdict {
             val new = results.count { it.label == FailureLabel.NEW }

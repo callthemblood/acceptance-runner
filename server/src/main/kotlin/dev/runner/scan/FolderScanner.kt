@@ -59,6 +59,9 @@ private val COMPOSE = listOf("compose.yaml", "compose.yml", "docker-compose.yaml
 private val GRADLE = listOf("build.gradle.kts", "build.gradle")
 private val GRADLE_SETTINGS = listOf("settings.gradle.kts", "settings.gradle")
 private val SELENIUM = Regex("selenium", RegexOption.IGNORE_CASE)
+/** Appium's client for Java and Kotlin. */
+private val APPIUM = Regex("io\\.appium|java-client", RegexOption.IGNORE_CASE)
+private val ANDROID = Regex("com\\.android\\.application|android\\.application")
 private val PLAYWRIGHT = Regex("""playwright\.config\.(ts|js|mts|mjs|cts|cjs)""")
 
 private class Scan(private val root: Path, private val repo: String, files: List<String>) {
@@ -91,6 +94,10 @@ private class Scan(private val root: Path, private val repo: String, files: List
         )
         return when {
             names[folder].orEmpty().any(PLAYWRIGHT::matches) -> tests(folder, "Playwright", "Has a Playwright configuration", install(folder), "npx playwright test", null)
+            gradle != null && APPIUM.containsMatchIn(read(folder, gradle)) ->
+                tests(folder, "Appium", "$gradle uses Appium", null, "${tool(folder, "gradlew", "./gradlew")} test --tests {filter}", "build/test-results/**/*.xml")
+            has(folder, "pom.xml") && APPIUM.containsMatchIn(read(folder, "pom.xml")) ->
+                tests(folder, "Appium", "pom.xml uses Appium", null, "${tool(folder, "mvnw", "mvn")} test -Dtest={filter}", "target/surefire-reports/*.xml")
             gradle != null && SELENIUM.containsMatchIn(read(folder, gradle)) ->
                 tests(folder, "Selenium", "$gradle uses Selenium", null, "${tool(folder, "gradlew", "./gradlew")} test --tests {filter}", "build/test-results/**/*.xml")
             has(folder, "pom.xml") && SELENIUM.containsMatchIn(read(folder, "pom.xml")) ->
@@ -98,7 +105,9 @@ private class Scan(private val root: Path, private val repo: String, files: List
             flutter -> app("Flutter", "pubspec.yaml with Flutter")
             has(folder, "angular.json") -> app("Angular", "angular.json")
             has(folder, "package.json") && Regex("\"react\"\\s*:").containsMatchIn(read(folder, "package.json")) -> app("React", "package.json with React")
-            gradle != null && !isModule(folder, GRADLE_SETTINGS) -> app("Gradle", gradle)
+            gradle != null && ANDROID.containsMatchIn(read(folder, gradle)) -> FolderSuggestion(folder, "Android", "Has $gradle of an Android application", SuggestedUse.APP,
+                FolderConfig(repo, folder, FolderUse.APP, build = "${tool(folder, "gradlew", "./gradlew")} assembleDebug", start = StartMode.BY_TESTS))
+            gradle != null && !isModule(folder, GRADLE_SETTINGS) && !(has(folder, "gradlew") && folders.any { it != folder && isInside(it, folder.takeIf { f -> f != ROOT } ?: "") && GRADLE.any { g -> has(it, g) && ANDROID.containsMatchIn(read(it, g)) } }) -> app("Gradle", gradle)
             has(folder, "pom.xml") && !isModule(folder, listOf("pom.xml")) -> app("Maven", "pom.xml")
             has(folder, "pyproject.toml") -> app("Python", "pyproject.toml")
             has(folder, "Dockerfile") -> app("Docker", "Dockerfile")

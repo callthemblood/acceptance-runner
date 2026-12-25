@@ -44,6 +44,7 @@ fun Application.runner(app: App, port: Int) {
     routing {
         route("/api") {
             projectRoutes(app)
+            setupRoutes(app)
             runRoutes(app)
             route("{...}") { handle { throw NotFound("Address") } }
         }

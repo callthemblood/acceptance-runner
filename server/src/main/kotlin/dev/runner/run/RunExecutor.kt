@@ -16,6 +16,10 @@ import dev.runner.evidence.TraceReader
 import dev.runner.coverage.TestSources
 import dev.runner.git.GitClient
 import dev.runner.git.GitException
+import dev.runner.mobile.Appium
+import dev.runner.mobile.AppiumServer
+import dev.runner.mobile.DeviceException
+import dev.runner.mobile.Devices
 import dev.runner.process.CommandSpec
 import dev.runner.process.ProcessRunner
 import dev.runner.process.SecretMask
@@ -31,6 +35,7 @@ import dev.runner.tests.TestCounts
 import dev.runner.tests.TestResult
 import dev.runner.tests.TestStatus
 import dev.runner.tests.frameworkOf
+import dev.runner.tests.withoutNumber
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -46,6 +51,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createParentDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isDirectory
@@ -72,6 +78,8 @@ class RunExecutor(
     private val environments: EnvironmentManager,
     private val processes: ProcessRunner,
     private val store: RunStore,
+    private val devices: Devices,
+    private val appium: Appium,
     /** Where values for `secrets` come from, besides the env_file. */
     private val computer: Map<String, String> = System.getenv(),
 ) : RunWork {
@@ -107,6 +115,9 @@ class RunExecutor(
         /** Follows Playwright's lines. Null for other frameworks and before the tests. */
         private var list: ListProgress? = null
         private var begun: Begun? = null
+        private var server: AppiumServer? = null
+        /** For the tests: the device and where Appium answers. */
+        private var device = emptyMap<String, String>()
 
         suspend fun perform(): Run {
             store.update(run.copy(status = RunStatus.RUNNING).also { run = it })
@@ -117,11 +128,12 @@ class RunExecutor(
                 Verdict(RunStatus.STOPPED, null)
             } catch (e: Throwable) {
                 // Also when memory ran out: whatever was started must be stopped below.
-                val expected = e is RunFailed || e is GitException || e is EnvironmentException || e is ReportException
+                val expected = e is RunFailed || e is GitException || e is EnvironmentException || e is ReportException || e is DeviceException
                 if (!expected) LOG.error("Run ${run.id} failed inside Runner", e)
                 Verdict(RunStatus.ERROR, mask.apply(compose.refusal() ?: if (expected) e.message!! else "Runner itself failed: ${e.message ?: e.javaClass.simpleName}"))
             }
             withContext(NonCancellable) {
+                server?.stop()
                 started?.stop()
                 compose.tearDown(compose.variables(computerPath())) { log.write(APPLICATION_LOG, it) }
                 log.close()
@@ -152,7 +164,7 @@ class RunExecutor(
             }
 
             val reportDir = output.resolve("report").createDirectories()
-            val command = frameworkOf(tests.framework!!).command(tests, run.selection, reportDir)
+            val command = frameworkOf(tests.framework!!).command(tests, run.selection, reportDir, run.target)
             val dir = directory(run.testsFolder)
             // Reports that came with the repository say nothing about this run.
             val before = findFiles(dir, command.resultsGlob).associateWith { it.getLastModifiedTime() }
@@ -160,24 +172,49 @@ class RunExecutor(
             begun = Begun(tests, dir, reportDir, ::reports)
 
             var code = 0
+            val rounds = mutableListOf<TestResult>()
             var testsStart = Instant.now()
             stage(Stage.TESTS) {
                 tests.install?.let { command("install command of ${run.testsFolder}", it, run.testsFolder, TESTS_LOG) }
+                if (tests.framework == "appium") prepareDevice(tests)
                 testsStart = Instant.now()
-                code = runTests(tests, command, ::reports)
+                if (run.times == 1 || tests.framework == "playwright") code = runTests(tests, command, ::reports)
+                else repeat(run.times) { round ->
+                    log.write(TESTS_LOG, "Round ${round + 1} of ${run.times}")
+                    code = maxOf(code, runTests(tests, command, ::reports))
+                    val files = reports()
+                    if (files.any { JUnitReport.isOlderThan(it, testsStart) }) throw RunFailed(CACHED)
+                    rounds += JUnitReport.read(files)
+                    // Without its reports a build tool does not take the next round for done already.
+                    files.forEach { it.deleteIfExists() }
+                }
             }
             run = run.copy(exitCode = code)
             var results = emptyList<LabeledResult>()
             stage(Stage.REPORT) {
                 compose.refusal()?.let { throw RunFailed(it) }
                 if (reports().any { JUnitReport.isOlderThan(it, testsStart) }) {
-                    throw RunFailed("The build tool gave earlier results from its cache instead of running the tests. For Gradle, add --rerun after the test task.")
+                    throw RunFailed(CACHED)
                 }
-                val read = JUnitReport.read(reports()).ifEmpty { list?.results().orEmpty() }
+                val read = numbered(rounds).ifEmpty { JUnitReport.read(reports()) }.ifEmpty { list?.results().orEmpty() }
                 results = save(finished(read), begun!!)
                 run = run.copy(expectedTests = expectedTests(read.size, results))
             }
+            if (run.times > 1) return Verdict.ofStability(results, run.times)
             return Verdict.of(code, results, run.expectedTests, store.fewerThanBefore(run, code, results.size))
+        }
+
+        private suspend fun prepareDevice(tests: FolderConfig) {
+            val found = devices.prepare(run.target) { log.write(TESTS_LOG, it) }
+            log.write(TESTS_LOG, "Testing on ${found.name}")
+            // Someone who has an Appium of their own says so in the env_file.
+            val url = settings(tests.envFile, tests.secrets).values["APPIUM_URL"] ?: appium.start { log.write(APPLICATION_LOG, "[appium] $it") }.also { server = it }.url
+            device = devices.variables() + mapOf("RUNNER_TARGET" to found.id, "RUNNER_DEVICE" to found.name, "RUNNER_PLATFORM" to found.platform, "APPIUM_URL" to url)
+        }
+
+        private fun numbered(rounds: List<TestResult>): List<TestResult> {
+            val seen = mutableMapOf<String, Int>()
+            return rounds.map { val n = seen.merge(it.name, 1, Int::plus)!!; if (n == 1) it else it.copy(name = "${it.name} #$n") }
         }
 
         /** Without the tests that Playwright only calls skipped because they never got their turn. */
@@ -195,7 +232,7 @@ class RunExecutor(
                 val playwright = begun!!.tests.framework == "playwright"
                 fun plain(name: String) = if (playwright) name.replace(Regex("""^\[[^]]*] › """), "").replace(Regex(" #\\d+$"), "") else name.replace(Regex("""(\.\[|\s*\(|\[| #\d+$).*$"""), "")
                 val ran = results.mapTo(mutableSetOf()) { plain(it.result.name) }
-                results.size + selection.names.map(::plain).distinct().count { it !in ran }
+                maxOf(results.size + selection.names.map(::plain).distinct().count { it !in ran }, selection.names.size * selection.times)
             } else if (list?.total != null) 0 else store.lastComplete(run, sameTests = true)?.let { store.results(it.id).size } ?: 0
             return maxOf(all, reported, list?.total ?: 0).takeIf { it > results.size }
         }
@@ -223,6 +260,14 @@ class RunExecutor(
             // The files are as the tests wrote them, and may hold secrets.
             delete(begun.reportDir.resolve(EVIDENCE))
             val results = keepAttachments(read, begun.tests, begun.dir, begun.reportDir).map(::masked)
+            if (run.times > 1) {
+                // The same test on the same commits, now green and now red, is flaky by definition.
+                val passed = results.filter { it.status == TestStatus.PASSED }.mapTo(mutableSetOf()) { it.name.withoutNumber() }
+                return results.map { r ->
+                    val failed = r.status == TestStatus.FAILED
+                    LabeledResult(r, if (!failed) null else if (r.name.withoutNumber() in passed) FailureLabel.FLAKY else FailureLabel.NEW, if (failed) FailureKind.of(r.cause, r.details, evidence[r.name]) else null)
+                }.also { store.saveResults(run.id, it) }
+            }
             return FailureClassifier(store).label(run, config, results, sameApplication = config.startsApplication(run)).map { (result, label) ->
                 LabeledResult(result, label, if (result.status == TestStatus.FAILED) FailureKind.of(result.cause, result.details, evidence[result.name]) else null)
             }.also { store.saveResults(run.id, it) }
@@ -302,6 +347,8 @@ class RunExecutor(
             put("RUNNER_RUN_ID", run.id.toString())
             for (key in folders.keys) put("RUNNER_DIR_" + key.uppercase().replace(Regex("[^A-Z0-9]"), "_"), directory(key).toString())
             environment?.url?.let { put("RUNNER_URL", it) }
+            run.target?.let { put("RUNNER_TARGET", it) }
+            putAll(device)
         }
         private fun computerPath() = mapOf("PATH" to computer["PATH"].orEmpty().ifEmpty { System.getenv("PATH").orEmpty() })
         private fun variables(folder: FolderConfig) = compose.variables(computerPath() + settings(folder.envFile, folder.secrets).values + common())
@@ -356,7 +403,7 @@ class RunExecutor(
             val artifacts = tests.artifacts?.let { findFiles(dir, it) }.orEmpty().groupBy { file ->
                 val path = plain(dir.relativize(file).toString())
                 fun mentions(text: String) = plain(text).let { it.isNotEmpty() && it in path }
-                failed.filter { mentions(it.name.substringAfterLast(" › ").substringAfterLast('.')) }
+                failed.filter { mentions(it.name.withoutNumber().substringAfterLast(" › ").substringAfterLast('.')) }
                     // Two classes may have a method of the same name.
                     .maxWithOrNull(compareBy({ mentions(it.name.substringBeforeLast('.').substringAfterLast('.')) }, { it.name.length })) ?: failed.singleOrNull()
             }
@@ -401,6 +448,7 @@ class RunExecutor(
 
     private companion object {
         const val EVIDENCE = "evidence"
+        const val CACHED = "The build tool gave earlier results from its cache instead of running the tests. For Gradle, add --rerun after the test task."
         val LOG = LoggerFactory.getLogger(RunExecutor::class.java)!!
         const val MAX_CAUSE = 1_000
         const val MAX_DETAILS = 50_000

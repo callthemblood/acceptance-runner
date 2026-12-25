@@ -31,6 +31,8 @@ fun List<StageState>.ended() = map { if (it.status == StageStatus.WAITING || it.
     val commits: Map<String, String> = emptyMap(),
     /** Why the run exists when nobody pressed Start: `Nightly run` or `Repeat of run 12`. */
     val origin: String? = null,
+    /** What to test on: a device for Appium, a project of the Playwright configuration, or a name that the tests know. */
+    val target: String? = null,
 )
 
 data class LabeledResult(val result: TestResult, val label: FailureLabel?, val kind: FailureKind? = null)
@@ -51,4 +53,8 @@ data class Run(
     /** How many tests there should have been, when that is known and fewer have run. */
     val expectedTests: Int? = null,
     val origin: String? = null,
-)
+    val target: String? = null,
+) {
+    /** How often each chosen test runs. More than once means a check of its stability. */
+    val times get() = (selection as? Selection.Names)?.times ?: 1
+}

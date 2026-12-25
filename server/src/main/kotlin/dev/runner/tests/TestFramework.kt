@@ -8,7 +8,7 @@ import java.nio.file.Path
 @Serializable
 sealed interface Selection {
     @Serializable @SerialName("all") data object All : Selection
-    @Serializable @SerialName("names") data class Names(val names: List<String>) : Selection
+    @Serializable @SerialName("names") data class Names(val names: List<String>, val times: Int = 1) : Selection
 }
 
 /** [resultsGlob] is relative to the folder, or absolute. The project's own settings win over [defaults], and [env] wins over them. */
@@ -16,17 +16,19 @@ data class TestCommand(val command: String, val env: Map<String, String>, val re
 
 /** Knows how to choose tests and where a framework leaves its JUnit XML. */
 interface TestFramework {
-    fun command(folder: FolderConfig, selection: Selection, reportDir: Path): TestCommand
+    /** [target]: what to test on, where the framework itself can choose it. */
+    fun command(folder: FolderConfig, selection: Selection, reportDir: Path, target: String? = null): TestCommand
 }
 
 fun frameworkOf(id: String): TestFramework = when (id) {
-    "selenium" -> Selenium
+    // Appium tests are written with the same tools and leave the same reports.
+    "selenium", "appium" -> Selenium
     "playwright" -> Playwright
     else -> error("Unknown framework $id")
 }
 
 /** The report numbers equal names: `A.x #2`. */
-private fun String.withoutNumber() = replace(Regex(" #\\d+$"), "")
+fun String.withoutNumber() = replace(Regex(" #\\d+$"), "")
 
 private fun quoted(text: String) = "'" + text.replace("'", "'\\''") + "'"
 
@@ -34,7 +36,7 @@ private object Selenium : TestFramework {
     /** An option in front, then the word with the filter: `--tests {filter}` or `-Dtest={filter}`. */
     private val FILTER = Regex("""(?:(-\S+)\s+)?(\S*)\{filter}(\S*)""")
 
-    override fun command(folder: FolderConfig, selection: Selection, reportDir: Path): TestCommand {
+    override fun command(folder: FolderConfig, selection: Selection, reportDir: Path, target: String?): TestCommand {
         val run = folder.run.orEmpty()
         val command = when (selection) {
             Selection.All -> FILTER.replace(run) { if (it.isAlone()) "" else it.groupValues[1] }.replace(Regex(" {2,}"), " ").trim()
@@ -72,7 +74,7 @@ private object Playwright : TestFramework {
     private val PROJECT = Regex("""^\[[^]]*]$""")
 
     /** With CI set, the usual configuration starts its own web server and never tests one that already runs on the port. */
-    override fun command(folder: FolderConfig, selection: Selection, reportDir: Path): TestCommand {
+    override fun command(folder: FolderConfig, selection: Selection, reportDir: Path, target: String?): TestCommand {
         val run = folder.run.orEmpty()
         val report = reportDir.resolve("junit.xml").toString()
         val command = buildString {
@@ -80,6 +82,8 @@ private object Playwright : TestFramework {
             if (Regex("""^npm\s""").containsMatchIn(run) && !Regex("""\s--(\s|$)""").containsMatchIn(run)) append(" --")
             append(" --reporter=list,junit")
             if (folder.traceAlways) append(" --trace=on")
+            if (target != null) append(" --project=").append(quoted(target))
+            if (selection is Selection.Names && selection.times > 1) append(" --repeat-each=${selection.times} --retries=0")
             if (selection is Selection.Names) append(" --grep ").append(quoted(selection.names.map(::pattern).distinct().joinToString("|")))
         }
         return TestCommand(command, mapOf("PLAYWRIGHT_JUNIT_OUTPUT_FILE" to report), report, defaults = mapOf("CI" to "1"))

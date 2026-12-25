@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -18,6 +19,7 @@ import kotlin.io.path.createParentDirectories
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
 
+@Serializable data class Commit(val sha: String, val author: String, val at: String, val title: String)
 data class Branch(val name: String, val sha: String)
 class GitException(message: String) : Exception(message)
 
@@ -50,6 +52,27 @@ class GitClient(home: Path, private val processes: ProcessRunner) {
     /** The full SHA of the last commit on [branch], as of the last fetch. */
     suspend fun resolve(url: String, branch: String): String =
         branches(url).firstOrNull { it.name == branch }?.sha ?: throw GitException("Branch \"$branch\" was not found.")
+
+    /** The branch that a fresh clone would show. */
+    suspend fun defaultBranch(url: String): String? = withContext(Dispatchers.IO) {
+        val head = git(mirror(url), "symbolic-ref", "--short", "HEAD").takeIf { it.first == 0 }?.second?.lastOrNull()
+        val all = branches(url).map { it.name }
+        head?.takeIf { it in all } ?: listOf("main", "master", "develop").firstOrNull { it in all } ?: all.firstOrNull()
+    }
+
+    /** Names of the files of [sha] below [path], relative to the repository. */
+    suspend fun files(url: String, sha: String, path: String = "/"): List<String> = withContext(Dispatchers.IO) {
+        local(mirror(url), "ls-tree", "-r", "--name-only", "--full-tree", sha, *listOfNotNull(path.trim('/').ifEmpty { null }?.let { "$it/" }).toTypedArray())
+    }
+
+    suspend fun text(url: String, sha: String, file: String): String = withContext(Dispatchers.IO) { local(mirror(url), "show", "$sha:$file").joinToString("\n") }
+
+    /** Commits of [to] that [from] does not have, newest first. With [path], only those that touch it. */
+    suspend fun log(url: String, from: String, to: String, path: String, most: Int): List<Commit> = withContext(Dispatchers.IO) {
+        local(mirror(url), "log", "--no-merges", "--format=%H%x1f%an%x1f%aI%x1f%s", "-n", "$most", "$from..$to", "--", path.trim('/').ifEmpty { "." }).mapNotNull { line ->
+            line.split('\u001f', limit = 4).takeIf { it.size == 4 }?.let { (sha, author, at, title) -> Commit(sha, author, at, title) }
+        }
+    }
 
     /** Puts the files of [sha] into [target] as a repository of its own, without a branch. */
     suspend fun checkout(url: String, sha: String, target: Path) = locked(url) {

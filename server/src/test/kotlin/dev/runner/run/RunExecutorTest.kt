@@ -7,6 +7,9 @@ import dev.runner.env.EnvironmentManager
 import dev.runner.env.HttpProbe
 import dev.runner.git.GitClient
 import dev.runner.git.TestRepository
+import dev.runner.mobile.Appium
+import dev.runner.mobile.Devices
+import dev.runner.mobile.Tools
 import dev.runner.process.ProcessRunner
 import dev.runner.store.Database
 import dev.runner.store.RunStore
@@ -76,7 +79,15 @@ folders:
 $rest"""
     private fun parse(text: String) = assertIs<ParseResult.Ok>(ConfigParser.parse(text), "${ConfigParser.parse(text)}").config
 
-    private fun executor() = ProcessRunner().let { RunExecutor(home, GitClient(home, it), EnvironmentManager(it, HttpProbe()), it, store, mapOf("API_TOKEN" to "tok-12345")) }
+    /** Programs that tests put here come before those of this computer. */
+    private val bin get() = temp.resolve("bin").createDirectories()
+    private fun program(name: String, script: String) = bin.resolve(name).apply { writeText("#!/bin/sh\n$script\n"); toFile().setExecutable(true) }
+    private fun executor(): RunExecutor {
+        val it = ProcessRunner()
+        val tools = Tools(it, mapOf("PATH" to "$bin:${System.getenv("PATH")}"), temp)
+        val devices = Devices(tools); val appium = Appium(home, tools, it)
+        return RunExecutor(home, GitClient(home, it), EnvironmentManager(it, HttpProbe()), it, store, devices, appium, mapOf("API_TOKEN" to "tok-12345"))
+    }
     private fun create(refs: Map<String, String> = mapOf("web" to "main", "e2e" to "main"), environment: String? = null, selection: Selection = Selection.All) =
         store.create(RunRequest(1, refs, "e2e", environment, selection))
     private fun execute(config: ProjectConfig, run: Run = create()): Run = runBlocking { executor().execute(run, config, temp) { events += it } }
@@ -291,7 +302,7 @@ environments:
         return mapOf("PATH" to "$bin:${System.getenv("PATH")}")
     }
     private fun executeWith(computer: Map<String, String>, config: ProjectConfig, run: Run = create()) = runBlocking {
-        ProcessRunner().let { RunExecutor(home, GitClient(home, it), EnvironmentManager(it, HttpProbe()), it, store, computer) }.execute(run, config, temp) { events += it }
+        ProcessRunner().let { RunExecutor(home, GitClient(home, it), EnvironmentManager(it, HttpProbe()), it, store, Devices(Tools(it)), Appium(home, Tools(it), it), computer) }.execute(run, config, temp) { events += it }
     }
 
     @Test fun `compose in any command stays in the project of the run and is taken down`() {
@@ -400,6 +411,29 @@ environments:
         assertEquals("1 new failure. 1 tests ran, and 3 in run ${changed.id - 1} with other test code.", changed.reason)
         // Removed tests are not an error for good.
         assertEquals(RunStatus.PASSED to null, execute(config(rest = "known_failures: [{ test: A.y }]")).let { it.status to it.reason })
+    }
+
+    @Test fun `a check of stability runs the test many times`() {
+        e2e.commit("run.sh" to "n=\$(cat $out/n 2>/dev/null || echo 0); n=\$((n+1)); echo \$n > $out/n; mkdir -p results; if [ \$n -eq 3 ]; then cat bad.txt > results/r.xml; exit 1; fi; cat good.txt > results/r.xml",
+            "good.txt" to "<testsuite>${case("A.x")}</testsuite>", "bad.txt" to "<testsuite>${failed("A.x")}</testsuite>")
+        val run = execute(config(run = "sh run.sh {filter}"), create(selection = Selection.Names(listOf("A.x"), times = 5)))
+        assertEquals(RunStatus.FAILED to "Flaky: failed 1 of 5 times on the same commits.", run.status to run.reason)
+        assertEquals(listOf("A.x", "A.x #2", "A.x #3", "A.x #4", "A.x #5"), store.results(run.id).map { it.result.name })
+        assertEquals(FailureLabel.FLAKY, store.results(run.id)[2].label)
+        assertEquals("Stable: passed 3 of 3 times.", execute(config(run = "sh run.sh {filter}"), create(selection = Selection.Names(listOf("A.x"), times = 3))).reason)
+    }
+
+    @Test fun `appium tests get a device and a server`() {
+        program("adb", "case \"\$*\" in *avd*) echo Pixel_8; echo OK;; *devices*) echo 'List of devices attached'; echo 'emulator-5554 device product:x model:sdk';; esac")
+        program("appium", "[ \"\$1\" = server ] && exec python3 -c \"import http.server,sys; http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), type('H', (http.server.SimpleHTTPRequestHandler,), {'do_GET': lambda s: (s.send_response(200), s.end_headers())})).serve_forever()\" \"\$5\"")
+        e2e.tests(case("A.x"), "echo \"\$RUNNER_TARGET \$RUNNER_PLATFORM \$RUNNER_DEVICE\" > $out/device; echo \"\$APPIUM_URL\" > $out/url")
+        val mobile = parse(configText(config = "results: results/*.xml").replace("framework: selenium", "framework: appium"))
+        assertEquals(RunStatus.PASSED, execute(mobile).status)
+        assertEquals("emulator-5554 android Pixel 8", out.resolve("device").readText().trim())
+        val url = out.resolve("url").readText().trim()
+        assertFalse(runCatching { java.net.URI(url).toURL().openStream().close() }.isSuccess, "$url still answers")
+        val missing = execute(mobile, store.create(RunRequest(1, mapOf("web" to "main", "e2e" to "main"), "e2e", target = "Galaxy")))
+        assertEquals(RunStatus.ERROR to "The device \"Galaxy\" was not found on this computer.", missing.status to missing.reason)
     }
 
     @Test fun `chosen tests that did not run are missed`() {

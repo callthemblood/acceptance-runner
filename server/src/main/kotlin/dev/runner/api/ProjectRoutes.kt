@@ -2,6 +2,8 @@ package dev.runner.api
 
 import dev.runner.App
 import dev.runner.config.ConfigFile
+import dev.runner.config.ConfigParser
+import dev.runner.config.InvalidConfig
 import dev.runner.config.ConfigText
 import dev.runner.config.FolderUse
 import dev.runner.config.ParseResult
@@ -89,7 +91,7 @@ fun Route.projectRoutes(app: App) {
 
     get("/projects/{id}/presets") {
         call.respond(read(project(app)).valid().presets.map { p ->
-            PresetMessage(p.name, p.tests, p.environment, p.branches, p.schedule?.toString(), p.days.sorted().map { it.name.take(3).lowercase() }, app.scheduler.next(p)?.toString())
+            PresetMessage(p.name, p.tests, p.environment, p.branches, p.target, p.schedule?.toString(), p.days.sorted().map { it.name.take(3).lowercase() }, app.scheduler.next(p)?.toString())
         })
     }
     post("/projects/{id}/presets/start") {
@@ -162,7 +164,7 @@ private suspend fun scan(app: App, config: ProjectConfig, branches: Map<String, 
     }
 }
 
-private fun RoutingContext.project(app: App): Project =
+internal fun RoutingContext.project(app: App): Project =
     call.parameters["id"]?.toLongOrNull()?.let(app.projects::get) ?: throw NotFound("Project")
 
 private fun RoutingContext.repoUrl(app: App): String =
@@ -177,6 +179,14 @@ internal fun read(project: Project): ConfigText = try {
 private fun rename(app: App, project: Project, text: ConfigText) {
     val name = (text.parsed as? ParseResult.Ok)?.config?.project ?: return
     if (name != project.name) app.projects.rename(project.id, name)
+}
+
+/** Adds a project with a file that does not exist yet. */
+internal fun create(app: App, path: Path, text: String): Project {
+    val file = ConfigFile(path)
+    val config = ConfigParser.parse(text).let { it as? ParseResult.Ok ?: throw InvalidConfig((it as ParseResult.Invalid).errors) }.config
+    file.createIfMissing(text)
+    return app.projects.add(path, config.project)
 }
 
 private fun add(app: App, given: String): Project {

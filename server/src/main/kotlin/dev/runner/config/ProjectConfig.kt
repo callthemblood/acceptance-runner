@@ -29,6 +29,8 @@ data class FolderConfig(
     val testId: String? = null,
     /** Playwright: record a trace of every test, so that the report has page loads and requests also of tests that passed. */
     val traceAlways: Boolean = false,
+    /** Browsers or devices to choose from when starting a run. The tests get the chosen one in `RUNNER_TARGET`. */
+    val targets: List<String> = emptyList(),
     val envFile: String? = null,
     val secrets: List<String> = emptyList(),
 )
@@ -58,6 +60,7 @@ data class Preset(
     val branches: Map<String, String> = emptyMap(),
     val schedule: LocalTime? = null,
     val days: Set<DayOfWeek> = DayOfWeek.entries.toSet(),
+    val target: String? = null,
 )
 
 data class ProjectConfig(
