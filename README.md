@@ -7,6 +7,8 @@ Runner checks a project before its release: it takes the branches you choose, st
 - **Failures with a meaning.** A failure is New, Known (you marked it) or Flaky (you marked it, or the test also passed on the same commits).
 - **Reports for QA.** Pass rate, average, median, fastest and slowest test, page loads, failed requests, and what changed since the run before.
 - **Bug reports.** Steps, expected and actual result, the request that failed, browser and screenshot, ready to paste into Jira. You write the title and the description.
+- **Answers after a failure.** Failures with one cause together, the commits since the last run that passed, and a check of stability that runs one test up to 50 times.
+- **Phones.** Appium on phones, emulators and simulators, or the mobile projects of Playwright.
 - **Coverage.** Which pages and elements the tests touch, and which none does.
 
 Runner works on macOS and Linux.
@@ -46,14 +48,19 @@ It needs macOS 14 or newer, and Xcode or Apple's command line tools to build. Th
 examples/prepare.sh ~/runner-examples
 ```
 
-This makes local repositories and prints the path of two `runner.yaml` files. Add one of them as a project. Both have a branch `broken` with one failing test.
+This makes local repositories and prints the path of three `runner.yaml` files. Add one of them as a project. The first two have a branch `broken` with one failing test.
 
+- `appium-phone`: opens the settings of a phone, emulator or simulator with Appium. It has no branch `broken`.
 - `selenium-multi`: the application and its Selenium tests in two repositories, started with Docker Compose.
 - `playwright-mono`: the application and its Playwright tests in one repository. The tests start the application.
 
-Both use Google Chrome.
+These two use Google Chrome.
 
-## Your project
+## Set up your project
+
+Choose **New project…** in the list of projects and give the address of a repository. Runner looks through it, suggests which folder holds the tests and how the application starts, and writes `runner.yaml` for you. Then **Check setup** looks at git, programs, devices and settings, and says what to do about each thing that is missing. The **Guide** in Runner explains the rest in a few pages.
+
+## runner.yaml
 
 A project is one `runner.yaml`. Edit it by hand or on the Configuration page, which keeps your comments. Runner can also look through a repository and suggest how to use its folders.
 
@@ -125,6 +132,18 @@ coverage_links:                    # for tests whose page cannot be read from th
 **Commands need your approval.** `runner.yaml` starts commands on your computer. When any of them changes, Runner shows them and asks before the next run.
 
 **Access to git.** Runner uses the keys and sign-in that git already has on this computer. It never asks for a password.
+
+## Browsers and devices
+
+New run asks what to test on when there is a choice. The tests get the answer in `RUNNER_TARGET`.
+
+- **Playwright:** Runner reads the names of the projects in `playwright.config` and passes the chosen one as `--project`.
+- **Selenium:** list the names yourself, for example `targets: [Desktop, Pixel 7]` on the tests folder, and choose the browser in your code.
+- **Appium:** set `framework: appium`. Runner shows the phones, emulators and simulators of this computer, turns on the one you choose, starts an Appium server for the run and stops it afterwards. The tests get `APPIUM_URL`, `RUNNER_TARGET` (the id of the device), `RUNNER_DEVICE` (its name) and `RUNNER_PLATFORM` (`android` or `ios`). An emulator that Runner turned on stays on until Runner is closed. If Appium is missing, Check setup installs it into Runner's own folder. Set `APPIUM_URL` in `env_file` to use a server of your own.
+
+## Sharing
+
+**Share** in a report copies a short summary for a chat, or saves the report as one HTML file with its screenshots. The file opens without Runner.
 
 ## Page loads, requests and steps
 
