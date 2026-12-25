@@ -1,0 +1,20 @@
+import type { Counts, FailureLabel, RunStatus, Stage } from '../api/types';
+import type { Tone } from './ui';
+
+export const STATUS: Record<RunStatus, [string, Tone]> = {
+  QUEUED: ['Waiting', 'plain'], RUNNING: ['Running', 'active'], PASSED: ['Passed', 'good'], FAILED: ['Failed', 'bad'],
+  ERROR: ['Error', 'bad'], STOPPED: ['Stopped', 'plain'], INTERRUPTED: ['Interrupted', 'plain'],
+};
+export const LABEL: Record<FailureLabel, [string, Tone]> = { NEW: ['New', 'bad'], FLAKY: ['Flaky', 'known'], KNOWN: ['Known', 'known'] };
+export const STAGE: Record<Stage, string> = { BRANCHES: 'Branches', BUILD: 'Build', STARTUP: 'Startup', TESTS: 'Tests', REPORT: 'Report' };
+
+export const isActive = (status: RunStatus) => status === 'QUEUED' || status === 'RUNNING';
+export const total = (c: Counts) => c.passed + c.new + c.known + c.flaky + c.skipped;
+
+export function duration(seconds: number): string {
+  const s = Math.round(seconds);
+  if (s < 60) return `${s} s`;
+  return s % 60 === 0 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+export const when = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });

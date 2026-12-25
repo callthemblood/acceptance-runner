@@ -85,7 +85,7 @@ export function fakeApi(world: World = {}, ...over: HttpHandler[]): Sent[] {
       return found ? HttpResponse.json(found) : HttpResponse.json({ error: 'not_found', message: 'Run not found.' }, { status: 404 });
     }),
     http.get('/api/runs/:id/results', ({ params }) => HttpResponse.json(world.results?.[Number(params.id)] ?? [])),
-    http.get('/api/runs/:id/log', () => HttpResponse.json([])),
+    http.get('/api/runs/:id/log', () => HttpResponse.json({ from: 0, lines: [] })),
     http.post('/api/runs/:id/stop', () => new HttpResponse(null, { status: 204 })),
   );
   return sent;

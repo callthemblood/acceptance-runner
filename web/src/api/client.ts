@@ -1,5 +1,5 @@
 import type {
-  Branch, ConfigFile, FlakyTest, FolderSuggestion, LogSource, Project, ResultChange, Run, RunFilter, RunRequest, TestResult,
+  Branch, ConfigFile, FlakyTest, FolderSuggestion, LogPart, LogSource, Project, ResultChange, Run, RunFilter, RunRequest, TestResult,
 } from './types';
 
 export class ApiError extends Error {
@@ -47,7 +47,7 @@ export const api = {
   runs: (filter: RunFilter) => request<Run[]>('GET', `/runs${query({ ...filter })}`),
   run: (id: number) => request<Run>('GET', `/runs/${id}`),
   results: (id: number) => request<TestResult[]>('GET', `/runs/${id}/results`),
-  log: (id: number, source: LogSource) => request<string[]>('GET', `/runs/${id}/log${query({ source })}`),
+  log: (id: number, source: LogSource) => request<LogPart>('GET', `/runs/${id}/log${query({ source })}`),
   compare: (a: number, b: number) => request<ResultChange[]>('GET', `/runs/compare${query({ a, b })}`),
   startRun: (body: RunRequest) => request<Run>('POST', '/runs', body),
   stopRun: (id: number) => request<void>('POST', `/runs/${id}/stop`, {}),

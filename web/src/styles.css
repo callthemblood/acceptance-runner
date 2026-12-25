@@ -67,3 +67,4 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 .folder[aria-pressed=true] { background: var(--selected); }
 .shot { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
 @media (max-width: 600px) { main { padding: 20px 16px; } .top { padding: 0 16px; } }
+button.link { min-height: 28px; padding: 0; border: 0; background: none; color: var(--link); text-decoration: underline; text-align: left; justify-content: flex-start; font-weight: 400; }

@@ -59,4 +59,8 @@ export interface TestResult {
 export interface ResultChange { name: string; before: TestStatus | null; after: TestStatus | null }
 export interface FlakyTest { name: string; changes: number; runs: number }
 export interface Progress { passed: number; failed: number; skipped: number; total: number | null }
+/** The last lines of a log. `from` is the number of the first one, counted from 0. */
+export interface LogPart { from: number; lines: string[] }
+/** `n` is the line's number in its log, so lines already read are not shown twice. */
+export interface LogEvent { source: LogSource; n: number; line: string }
 export interface RunFilter { project?: number; tests?: string; branch?: string; days?: number }
