@@ -49,6 +49,9 @@ func freePort(preferred: UInt16) -> UInt16 {
     func bound(_ port: UInt16) -> UInt16? {
         let handle = socket(AF_INET, SOCK_STREAM, 0)
         defer { close(handle) }
+        // A port that was closed a moment ago counts as free.
+        var yes: Int32 = 1
+        setsockopt(handle, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = port.bigEndian
