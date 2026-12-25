@@ -2,8 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../../api/client';
 import type { Run, TestStatus } from '../../api/types';
-import { duration, STATUS, total, when } from '../../components/runText';
+import { duration, seconds, STATUS, total, when } from '../../components/runText';
 import { Chip, Problem, Select, Table } from '../../components/ui';
+import { Trends } from './Trends';
 import { useConfig } from '../../project/ProjectContext';
 
 export function History() {
@@ -34,7 +35,10 @@ export function History() {
         ? <p>No runs match these filters.</p>
         : <p>No runs yet in this period. <Link to="/">Start the first run</Link></p>)}
       {runs && runs.length > 0 && (
-        <Table label="Runs" head={['Run', 'When', 'Tests and branch', 'Result', 'Failures', 'Duration']}>{runs.map((r) => <Row key={r.id} run={r} />)}</Table>
+        <Trends runs={runs} />
+      )}
+      {runs && runs.length > 0 && (
+        <Table label="Runs" head={['Run', 'When', 'Tests and branch', 'Result', 'Failures', 'Duration', 'Average test', '']}>{runs.map((r) => <Row key={r.id} run={r} />)}</Table>
       )}
       <div className="columns">
         {runs && <Changes runs={runs} />}
@@ -50,9 +54,9 @@ function Row({ run }: { run: Run }) {
   const part = (n: number, className: string) => n > 0 && c && <span className={className} style={{ width: `${(100 * n) / total(c)}%` }} />;
   return (
     <tr>
-      <th scope="row"><Link to={`/runs/${run.id}`}>{run.id}</Link></th>
-      <td>{when(run.createdAt)}</td>
-      <td>{run.testsFolder}<br /><span className="mono">{run.refs.find((r) => r.folder === run.testsFolder)?.branch}</span></td>
+      <th scope="row"><b>{run.id}</b></th>
+      <td>{when(run.createdAt)}{run.origin && <><br /><span className="quiet">{run.origin}</span></>}</td>
+      <td>{run.testsFolder}{run.chosenTests !== null && <span className="quiet">, {run.chosenTests} chosen</span>}<br /><span className="mono">{run.refs.find((r) => r.folder === run.testsFolder)?.branch}</span></td>
       <td style={{ minWidth: 180 }}>{c
         ? <><div className="bar" aria-hidden="true">{part(c.passed, 'good')}{part(c.known + c.flaky, 'known')}{part(c.new, 'bad')}{part(c.skipped, 'skipped')}</div><span className="quiet">{c.passed} of {total(c)} passed</span></>
         : run.reason}</td>
@@ -60,6 +64,8 @@ function Row({ run }: { run: Run }) {
         ? <Chip tone={c.new > 0 ? 'bad' : 'good'}>{c.new > 0 ? `${c.new} new` : 'None new'}</Chip>
         : <Chip tone={tone}>{status}</Chip>}</td>
       <td>{run.finishedAt && duration((Date.parse(run.finishedAt) - Date.parse(run.createdAt)) / 1000)}</td>
+      <td>{run.averageSeconds !== null && seconds(run.averageSeconds)}</td>
+      <td className="end"><Link className="button report-link" to={`/runs/${run.id}`} aria-label={`Report of run ${run.id}`}>Report</Link></td>
     </tr>
   );
 }
@@ -91,8 +97,9 @@ function Flaky({ project }: { project: number }) {
   return (
     <section className="side stack">
       <h2>Flaky tests</h2>
-      <Table label="Flaky tests" head={['Test', 'Result changed']}>
-        {data.map((t) => <tr key={t.name}><th scope="row" className="mono">{t.name}</th><td>{t.changes} of {t.runs} runs</td></tr>)}
+      <p className="quiet">Passed and failed on the same commits.</p>
+      <Table label="Flaky tests" head={['Test', 'Failed']}>
+        {data.map((t) => <tr key={t.name}><th scope="row" className="mono">{t.name}</th><td>{t.failures} of {t.runs}</td></tr>)}
       </Table>
     </section>
   );

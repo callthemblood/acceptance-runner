@@ -22,7 +22,7 @@ export function useRunEvents(id: number, active: boolean, onLog: (event: LogEven
     on<LogEvent>('log', onLog);
     on('finished', () => {
       source.close();
-      for (const key of ['run', 'results', 'runs']) void queries.invalidateQueries({ queryKey: key === 'runs' ? [key] : [key, id] });
+      for (const key of ['run', 'results', 'stats', 'runs', 'tests', 'coverage', 'flaky']) void queries.invalidateQueries({ queryKey: ['run', 'results', 'stats'].includes(key) ? [key, id] : [key] });
     });
     source.addEventListener('error', () => { wasLost = true; setLost(true); });
     source.addEventListener('open', () => { if (wasLost) { wasLost = false; setLost(false); readAgain(); } });

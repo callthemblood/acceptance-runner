@@ -1,4 +1,4 @@
-import { isMap, parseDocument } from 'yaml';
+import { isCollection, parseDocument } from 'yaml';
 
 export type YamlPath = (string | number)[];
 const print = { lineWidth: 0, flowCollectionPadding: true };
@@ -9,7 +9,7 @@ export function setIn(text: string, path: YamlPath, value: unknown): string {
   // An empty section, "repos:" with nothing below it, is null and cannot hold a key.
   for (let i = 1; i < path.length; i++) {
     const above = path.slice(0, i);
-    if (doc.hasIn(above) && !isMap(doc.getIn(above, true))) doc.setIn(above, doc.createNode({}));
+    if (doc.hasIn(above) && !isCollection(doc.getIn(above, true))) doc.setIn(above, doc.createNode({}));
   }
   doc.setIn(path, doc.createNode(value));
   return doc.toString(print);

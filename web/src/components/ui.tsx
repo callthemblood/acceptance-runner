@@ -23,23 +23,23 @@ export function Table({ label, head, children }: { label: string; head: string[]
   return (
     <div className="scroll">
       <table aria-label={label}>
-        <thead><tr>{head.map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead>
+        <thead><tr>{head.map((h) => (h === '' ? <td key="actions" /> : <th key={h} scope="col">{h}</th>))}</tr></thead>
         <tbody>{children}</tbody>
       </table>
     </div>
   );
 }
 
-export function Dialog({ title, children, actions, onClose }: { title: string; children: ReactNode; actions: ReactNode; onClose: () => void }) {
+export function Dialog({ title, children, actions, onClose, wide, close = 'Cancel' }: { title: string; children: ReactNode; actions: ReactNode; onClose: () => void; wide?: boolean; close?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => { ref.current?.showModal(); }, []);
   return (
-    <dialog ref={ref} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose(); }}>
+    <dialog ref={ref} className={wide ? 'wide' : ''} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose(); }}>
       <div className="stack">
         <h2 id={id}>{title}</h2>
         {children}
-        <div className="row">{actions}<button type="button" className="secondary" onClick={onClose}>Cancel</button></div>
+        <div className="row">{actions}<button type="button" className="secondary" onClick={onClose}>{close}</button></div>
       </div>
     </dialog>
   );

@@ -30,6 +30,7 @@ export interface RunRequest {
   selection: Selection;
   confirmed: boolean;
 }
+export type FailureKind = 'NETWORK' | 'ELEMENT' | 'TIMEOUT' | 'ASSERTION' | 'BROWSER' | 'OTHER';
 
 export interface StageState { stage: Stage; status: StageStatus; seconds: number | null }
 export interface Counts { passed: number; new: number; known: number; flaky: number; skipped: number }
@@ -45,6 +46,13 @@ export interface Run {
   counts: Counts | null;
   createdAt: string;
   finishedAt: string | null;
+  /** Number of chosen tests, null when all ran. */
+  chosenTests: number | null;
+  /** How many tests there should have been, when fewer ran. */
+  expectedTests: number | null;
+  /** Why the run exists when nobody pressed Start: a saved run or a repeat. */
+  origin: string | null;
+  averageSeconds: number | null;
 }
 export interface TestResult {
   name: string;
@@ -55,9 +63,49 @@ export interface TestResult {
   /** Paths below /api/runs/{id}/files/. */
   attachments: string[];
   label: FailureLabel | null;
+  kind: FailureKind | null;
+}
+export interface TimedTest { name: string; seconds: number }
+export interface PageStats { url: string; loads: number; averageMs: number; maxMs: number }
+export interface RunStats {
+  total: number; executed: number; passed: number; failed: number; passRate: number;
+  wallSeconds: number | null; testSeconds: number;
+  averageSeconds: number; medianSeconds: number; p90Seconds: number; p95Seconds: number; minSeconds: number; maxSeconds: number;
+  perMinute: number | null; parallel: number | null;
+  slowest: TimedTest[]; fastest: TimedTest | null;
+  measuredTests: number;
+  pages: { loads: number; averageMs: number; medianMs: number; p95Ms: number; maxMs: number; slowest: PageStats[] } | null;
+  requests: { all: number; api: number; apiAverageMs: number | null; failed: number; broken: number } | null;
+  browsers: string[]; platforms: string[]; viewports: string[];
+  kinds: Partial<Record<FailureKind, number>>;
+  previous: { id: number; passRate: number; averageSeconds: number; wallSeconds: number | null } | null;
+}
+
+export interface Fact { name: string; value: string }
+export interface FailedRequest { method: string; url: string; status: number | null; error: string | null; ms: number | null }
+export interface FailureReport {
+  test: string; label: FailureLabel | null; kind: FailureKind;
+  steps: string[]; stepsFrom: 'trace' | 'test' | 'code' | null;
+  expected: string; actual: string; cause: string; details: string | null;
+  requests: FailedRequest[]; console: string[]; facts: Fact[]; attachments: string[];
+}
+export interface BugReport { run: number; facts: Fact[]; failures: FailureReport[] }
+
+export interface HistoryOutcome { status: TestStatus; label: FailureLabel | null; seconds: number }
+export interface TestHistory { name: string; outcomes: (HistoryOutcome | null)[]; passRate: number | null; averageSeconds: number | null; lastCause: string | null }
+export interface TestsHistory { runs: { id: number; status: RunStatus; createdAt: string; branch: string | null }[]; tests: TestHistory[] }
+
+export interface PresetInfo { name: string; tests: string; environment: string | null; branches: Record<string, string>; schedule: string | null; days: string[]; next: string | null }
+
+export interface CoveredPage { folder: string; path: string; name: string; elements: { id: string; tests: string[] }[]; tests: { name: string; via: string }[] }
+export interface CoverageState {
+  coverage: { scannedAt: string; commits: Record<string, string>; pages: CoveredPage[]; tests: string[]; problems: string[] } | null;
+  unlinked: string[];
+  last: Record<string, TestStatus>;
 }
 export interface ResultChange { name: string; before: TestStatus | null; after: TestStatus | null }
-export interface FlakyTest { name: string; changes: number; runs: number }
+/** Failed `failures` of `runs` times on commits where it also passed. */
+export interface FlakyTest { name: string; failures: number; runs: number }
 export interface Progress { passed: number; failed: number; skipped: number; total: number | null }
 /** The last lines of a log. `from` is the number of the first one, counted from 0. */
 export interface LogPart { from: number; lines: string[] }

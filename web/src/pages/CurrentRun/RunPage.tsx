@@ -2,11 +2,16 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 import { useParams } from 'react-router';
 import { api } from '../../api/client';
-import type { Counts, LogEvent, LogSource, Progress, Run } from '../../api/types';
-import { duration, isActive, STAGE, STATUS, total, when } from '../../components/runText';
+import type { LogEvent, LogSource, Progress, Run } from '../../api/types';
+import { duration, isActive, STAGE, STATUS, when } from '../../components/runText';
 import { Chip, Dialog, Problem } from '../../components/ui';
+import { Tile, Tiles } from '../../components/tiles';
+import { useConfig } from '../../project/ProjectContext';
+import { useStartRun } from '../../run/useStartRun';
+import { BugReportDialog } from './BugReportDialog';
 import { Failures } from './Failures';
 import { Log } from './Log';
+import { ConfigTiles, PageTiles, ResultTiles, SlowLists, SpeedTiles, useStats } from './Report';
 import { useRunEvents } from './useRunEvents';
 
 export function RunPage() {
@@ -28,6 +33,11 @@ function Details({ run }: { run: Run }) {
   const { progress, lost } = useRunEvents(run.id, active, onLog);
   const { data: results } = useQuery({ queryKey: ['results', run.id], queryFn: () => api.results(run.id), enabled: !active });
   const stop = useMutation({ mutationFn: () => api.stopRun(run.id) });
+  const stats = useStats(run, !active && run.counts !== null);
+  const { config } = useConfig();
+  const again = useStartRun(run.projectId);
+  const [reporting, setReporting] = useState(false);
+  const failed = run.counts ? run.counts.new + run.counts.known + run.counts.flaky : 0;
   const [status, tone] = STATUS[run.status];
   const branches = [...new Set(run.refs.map((r) => `${r.folder}: ${r.branch}${r.sha ? ` (${r.sha.slice(0, 7)})` : ''}`))];
 
@@ -36,8 +46,15 @@ function Details({ run }: { run: Run }) {
       <div className="row between">
         <div className="stack" style={{ gap: 6 }}>
           <div className="row"><h1>Run {run.id}</h1><Chip tone={tone}>{status}</Chip></div>
-          <p className="quiet">{branches.join(', ')}. Added {when(run.createdAt)}.</p>
+          {active && <p className="quiet">{branches.join(', ')}. Added {when(run.createdAt)}.</p>}
         </div>
+        {!active && (
+          <div className="row">
+            {failed > 0 && <button type="button" disabled={again.pending} onClick={() => again.start((confirmed) => api.repeat(run.id, { failed: true }, confirmed))}>Repeat {failed} failed</button>}
+            <button type="button" className="secondary" disabled={again.pending} onClick={() => again.start((confirmed) => api.repeat(run.id, {}, confirmed))}>Repeat run</button>
+            {failed > 0 && <button type="button" className="secondary" onClick={() => setReporting(true)}>Bug report</button>}
+          </div>
+        )}
         {active && <button type="button" className="danger" disabled={stop.isPending || stop.isSuccess} onClick={() => setStopping(true)}>{stop.isSuccess ? 'Stopping…' : 'Stop'}</button>}
       </div>
       {run.reason && <p className={run.status === 'PASSED' ? '' : 'error'}>{run.reason}</p>}
@@ -50,8 +67,16 @@ function Details({ run }: { run: Run }) {
           return <li key={s.stage} className={s.status} aria-label={`${STAGE[s.stage]}: ${spoken}`}><b>{STAGE[s.stage]}</b>{text}</li>;
         })}
       </ol>
-      {run.counts ? <Final counts={run.counts} /> : progress && <Live progress={progress} />}
-      {results && <Failures run={run.id} results={results} />}
+      {again.notice}{again.dialog}
+      {active ? progress && <Live progress={progress} /> : (
+        <div className="report-groups">
+          <ConfigTiles run={run} stats={stats} />
+          {run.counts && <ResultTiles run={run} counts={run.counts} stats={stats} />}
+          {results && <Failures run={run} results={results} />}
+          {stats && <><SpeedTiles stats={stats} /><PageTiles stats={stats} framework={config?.folders[run.testsFolder]?.framework} /><SlowLists stats={stats} /></>}
+        </div>
+      )}
+      {reporting && <BugReportDialog run={run.id} onClose={() => setReporting(false)} />}
       <section className="stack"><h2>Log</h2><Log id={run.id} source={source} onSource={setSource} events={events} /></section>
       {stopping && (
         <Dialog title={`Stop run ${run.id}?`} onClose={() => setStopping(false)}
@@ -67,19 +92,10 @@ const done = (p: Progress) => {
   const finished = p.passed + p.failed + p.skipped;
   return p.total === null ? `${finished} finished` : `${finished} of ${p.total}`;
 };
-const Figure = ({ value, name, tone = '' }: { value: number; name: string; tone?: string }) =>
-  <div><span className={`big ${value > 0 ? tone : ''}`}>{value}</span>{name}</div>;
-
 /** Until the report is read, a failure has no label yet. */
 const Live = ({ progress: p }: { progress: Progress }) => (
-  <section aria-label="Results" className="row" style={{ gap: '16px 48px' }}>
-    <Figure value={p.passed} name="passed" tone="good" /><Figure value={p.failed} name="failed" tone="bad" /><Figure value={p.skipped} name="skipped" />
-    {p.total !== null && <Figure value={Math.max(0, p.total - p.passed - p.failed - p.skipped)} name="remaining" />}
-  </section>
-);
-const Final = ({ counts: c }: { counts: Counts }) => (
-  <section aria-label="Results" className="row" style={{ gap: '16px 48px' }}>
-    <Figure value={c.passed} name={`of ${total(c)} passed`} tone="good" /><Figure value={c.new} name="new failures" tone="bad" />
-    <Figure value={c.known} name="known failures" tone="known" /><Figure value={c.flaky} name="flaky" tone="known" /><Figure value={c.skipped} name="skipped" />
-  </section>
+  <Tiles label="Results">
+    <Tile name="Passed" value={p.passed} tone={p.passed > 0 ? 'good' : undefined} /><Tile name="Failed" value={p.failed} tone={p.failed > 0 ? 'bad' : undefined} /><Tile name="Skipped" value={p.skipped} />
+    {p.total !== null && <Tile name="Remaining" value={Math.max(0, p.total - p.passed - p.failed - p.skipped)} note={`of ${p.total}`} />}
+  </Tiles>
 );

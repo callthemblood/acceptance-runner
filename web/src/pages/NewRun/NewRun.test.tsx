@@ -1,3 +1,4 @@
+import { parse } from 'yaml';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { fakeApi, oneRepo, result, run } from '../../test/fakeApi';
@@ -95,4 +96,21 @@ test('a repository without access says so', async () => {
     HttpResponse.json({ error: 'git', message: 'Git has no access to crm-web. Check the key or sign-in on this computer.' }, { status: 502 })));
   openApp();
   expect(await screen.findByText(/Git has no access to crm-web/)).toBeVisible();
+});
+
+test('a run is saved with a time, and started by its name', async () => {
+  const sent = fakeApi({}, http.get('/api/projects/1/presets', () => HttpResponse.json([{ name: 'Quick', tests: 'e2e', environment: 'local', branches: { api: 'main' }, schedule: '02:00', days: ['mon'], next: '2026-12-28T01:00:00Z' }])));
+  const user = openApp();
+  await user.click(await screen.findByRole('button', { name: 'Save this run…' }));
+  await user.type(screen.getByLabelText('Name'), 'Nightly');
+  await user.type(screen.getByLabelText(/Start every day at/), '03:15');
+  await user.click(screen.getByLabelText('sun'));
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect((sent[0]?.body as { text: string }).text).toContain('Nightly'));
+  expect(parse((sent[0]!.body as { text: string }).text).presets).toEqual([
+    { name: 'Nightly', tests: 'e2e', environment: 'local', branches: { api: 'develop', web: 'develop', e2e: 'main' }, schedule: '03:15', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] },
+  ]);
+  expect(screen.getByRole('row', { name: /Quick.*02:00, mon/ })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Start Quick' }));
+  await waitFor(() => expect(sent.at(-1)).toEqual({ method: 'POST', path: '/api/projects/1/presets/start', body: { name: 'Quick', confirmed: false } }));
 });

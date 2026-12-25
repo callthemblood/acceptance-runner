@@ -103,3 +103,85 @@ test('Current run without runs explains how to start one', async () => {
   openApp('/current');
   expect(await screen.findByText('Nothing is running.')).toBeVisible();
 });
+
+const stats = {
+  total: 312, executed: 303, passed: 301, failed: 2, passRate: 301 / 303, wallSeconds: 640, testSeconds: 1200, averageSeconds: 3.96, medianSeconds: 3, p90Seconds: 8, p95Seconds: 12, minSeconds: 0.12, maxSeconds: 44,
+  perMinute: 30, parallel: 2, slowest: [{ name: 'OrderTest.pdf', seconds: 44 }, { name: 'CartTest.adds', seconds: 9 }], fastest: { name: 'CartTest.opens', seconds: 0.12 }, measuredTests: 300,
+  pages: { loads: 700, averageMs: 850, medianMs: 700, p95Ms: 2100, maxMs: 4000, slowest: [{ url: '/orders', loads: 20, averageMs: 3000, maxMs: 4000 }] },
+  requests: { all: 9000, api: 1200, apiAverageMs: 140, failed: 3, broken: 1 }, browsers: ['Chrome 159'], platforms: ['macOS'], viewports: [], kinds: { NETWORK: 1 }, previous: { id: 6, passRate: 0.95, averageSeconds: 3, wallSeconds: 700 },
+};
+const failed = {
+  runs: [run({ status: 'FAILED', counts: { passed: 1, new: 1, known: 0, flaky: 0, skipped: 0 } })],
+  results: { 7: [result(), result({ name: 'CartTest.pays', status: 'FAILED', label: 'NEW', kind: 'NETWORK', cause: 'Boom', attachments: ['0/0/shot.png', '0/1/trace.zip'] })] },
+} as const;
+
+test('the report shows what was run and its numbers', async () => {
+  fakeApi({ runs: [run()] }, http.get('/api/runs/7/stats', () => HttpResponse.json({ stats })));
+  openApp('/runs/7');
+  const tile = (group: string, name: string) => within(screen.getByLabelText(group)).getByText(name).parentElement;
+  await screen.findByRole('heading', { name: 'Speed' });
+  expect(tile('Configuration', 'Browser')).toHaveTextContent('Chrome 159macOS');
+  expect(tile('Configuration', 'Branch of api')).toHaveTextContent('developa1b2c3d4e5');
+  expect(tile('Results', 'Pass rate')).toHaveTextContent('99.3%▲ 4.3 pts vs run 6');
+  expect(tile('Speed', 'Average test')).toHaveTextContent('4.0 s▲ 960 ms vs run 6');
+  expect(tile('Speed', 'Slowest test')).toHaveTextContent('44 spdf');
+  expect(tile('Pages and network', 'Average page load')).toHaveTextContent('850 ms700 loads');
+  expect(tile('Pages and network', 'Failed requests')).toHaveTextContent('31 without an answer or 5xx');
+});
+
+test('failures are repeated on their own, all or one', async () => {
+  const sent = fakeApi({ ...failed, runs: [...failed.runs], results: { 7: [...failed.results[7]] } });
+  const user = openApp('/runs/7');
+  await user.click(await screen.findByRole('button', { name: 'CartTest.pays' }));
+  await user.click(screen.getByRole('button', { name: 'Repeat this test' }));
+  await waitFor(() => expect(sent[0]).toEqual({ method: 'POST', path: '/api/runs/7/repeat', body: { names: ['CartTest.pays'], confirmed: false } }));
+});
+
+test('Repeat failed asks to approve new commands', async () => {
+  let tries = 0;
+  const sent = fakeApi({ ...failed, runs: [...failed.runs], results: { 7: [...failed.results[7]] } }, http.post('/api/runs/7/repeat', () => (tries++ === 0
+    ? HttpResponse.json({ error: 'commands_not_approved', message: 'x', commands: ['npm test'], hash: 'h' }, { status: 409 }) : HttpResponse.json(run({ id: 131, status: 'QUEUED' })))));
+  const user = openApp('/runs/7');
+  await user.click(await screen.findByRole('button', { name: 'Repeat 1 failed' }));
+  await user.click(await screen.findByRole('button', { name: 'Approve and run' }));
+  await waitFor(() => expect(sent.map((s) => s.path)).toEqual(['/api/runs/7/repeat', '/api/projects/1/commands/approve', '/api/runs/7/repeat']));
+  expect(sent[2]?.body).toEqual({ failed: true, confirmed: false });
+});
+
+test('a mark is saved in runner.yaml and changes the report', async () => {
+  const sent = fakeApi({ ...failed, runs: [...failed.runs], results: { 7: [...failed.results[7]] } });
+  const user = openApp('/runs/7');
+  await user.click(await screen.findByRole('button', { name: 'CartTest.pays' }));
+  await user.selectOptions(await screen.findByLabelText('Mark CartTest.pays as'), 'Known failure');
+  expect(screen.getByLabelText(/Only when the cause starts with/)).toHaveValue('Boom');
+  await user.type(screen.getByLabelText('Note, such as a ticket'), 'DEMO-1');
+  await user.click(screen.getByRole('button', { name: 'Save mark' }));
+  await waitFor(() => expect(sent.map((s) => s.path)).toEqual(['/api/projects/1/config', '/api/runs/7/relabel']));
+  expect((sent[0]!.body as { text: string }).text).toContain('- { test: CartTest.pays, cause: Boom, note: DEMO-1 }'.slice(4, 20));
+});
+
+test('a bug report leaves title and description empty', async () => {
+  const report = { run: 7, facts: [{ name: 'Run', value: '7' }], failures: [{
+    test: 'CartTest.pays', label: 'NEW', kind: 'NETWORK', steps: ['Open /cart', 'Click "pay" <b>'], stepsFrom: 'trace', expected: 'Paid', actual: 'Error', cause: 'Boom', details: 'at x',
+    requests: [{ method: 'POST', url: '/api/pay', status: 500, error: 'Internal Server Error', ms: 5 }], console: [], facts: [{ name: 'Browser', value: 'Chrome 159' }], attachments: ['0/0/shot.png'],
+  }] };
+  fakeApi({ ...failed, runs: [...failed.runs], results: { 7: [...failed.results[7]] } }, http.get('/api/runs/7/bug-report', ({ request }) => {
+    expect(new URL(request.url).searchParams.get('test')).toBe('CartTest.pays');
+    return HttpResponse.json(report);
+  }));
+  const user = openApp('/runs/7');
+  await user.click(await screen.findByRole('button', { name: 'Bug report for CartTest.pays' }));
+  const text = await screen.findByRole('document', { name: 'Report' });
+  expect(text).toHaveTextContent('TitleDescriptionSteps to reproduceOpen /cartClick "pay" <b>Expected resultPaidActual resultErrorErrorNetwork: Boom');
+  expect(text).toHaveTextContent('POST /api/pay → 500 Internal Server Error');
+  const copied: Record<string, Blob>[] = [];
+  vi.stubGlobal('ClipboardItem', class { constructor(readonly parts: Record<string, Blob>) {} });
+  vi.spyOn(navigator.clipboard, 'write').mockImplementation(async (items) => { copied.push((items[0] as unknown as { parts: Record<string, Blob> }).parts); });
+  await user.click(screen.getByRole('button', { name: 'Copy report' }));
+  expect(await screen.findByRole('button', { name: 'Copied' })).toBeVisible();
+  const read = (blob: Blob) => new Promise<string>((done) => { const r = new FileReader(); r.onload = () => done(String(r.result)); r.readAsText(blob); });
+  const markdown = await read(copied[0]!['text/plain']!);
+  vi.unstubAllGlobals();
+  expect(markdown).toContain('### Title\n\n\n### Description\n\n\n### Steps to reproduce\n\n1. Open /cart');
+  expect(markdown).toContain('- **Browser:** Chrome 159');
+});

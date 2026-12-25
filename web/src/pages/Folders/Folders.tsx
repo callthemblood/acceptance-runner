@@ -85,7 +85,7 @@ function Editor({ project, repo, file, config, saved, onFile }: { saved: boolean
   );
 }
 
-const APP = [['build', 'Build command']] as const;
+const APP = [['build', 'Build command'], ['pages', 'Pages (empty: found by Runner; or lib/features/*)'], ['test_id', 'Attribute that names elements (empty: data-testid)']] as const;
 const TESTS = [['install', 'Install command'], ['run', 'Test command'], ['results', 'Result files'], ['artifacts', 'Screenshots and traces'], ['page_objects', 'Page Objects folder']] as const;
 
 function Settings({ item, change }: { item: Item; change: (part: Partial<Item>) => void }) {
@@ -108,6 +108,8 @@ function Settings({ item, change }: { item: Item; change: (part: Partial<Item>) 
         <Select label="Framework" value={String(item.fields.framework ?? '')} onChange={(v) => set('framework', v)}
           options={[{ value: '', label: 'Choose…' }, { value: 'playwright', label: 'Playwright' }, { value: 'selenium', label: 'Selenium' }]} />
         {inputs(TESTS)}
+        {item.fields.framework === 'playwright' && <Select label="Traces" value={String(item.fields.trace ?? '')} onChange={(v) => set('trace', v)}
+          options={[{ value: '', label: 'As the project sets them' }, { value: 'on', label: 'For every test: shows page loads and requests' }]} />}
       </>}
       {item.use === 'pages' && <p>Each subfolder becomes a page in the coverage matrix.</p>}
       {(item.use === 'part' || item.use === 'skip') && <p>Runner will not build or run this folder on its own.</p>}

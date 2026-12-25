@@ -1,5 +1,5 @@
 import type {
-  Branch, ConfigFile, FlakyTest, FolderSuggestion, LogPart, LogSource, Project, ResultChange, Run, RunFilter, RunRequest, TestResult,
+  Branch, BugReport, ConfigFile, CoverageState, FlakyTest, FolderSuggestion, LogPart, LogSource, PresetInfo, Project, ResultChange, Run, RunFilter, RunRequest, RunStats, TestResult, TestsHistory,
 } from './types';
 
 export class ApiError extends Error {
@@ -51,5 +51,16 @@ export const api = {
   compare: (a: number, b: number) => request<ResultChange[]>('GET', `/runs/compare${query({ a, b })}`),
   startRun: (body: RunRequest) => request<Run>('POST', '/runs', body),
   stopRun: (id: number) => request<void>('POST', `/runs/${id}/stop`, {}),
+  stats: async (id: number) => (await request<{ stats: RunStats | null }>('GET', `/runs/${id}/stats`)).stats,
+  bugReport: (id: number, test?: string) => request<BugReport>('GET', `/runs/${id}/bug-report${query({ test })}`),
+  relabel: (id: number) => request<Run>('POST', `/runs/${id}/relabel`, {}),
+  /** Runs again on the same commits: only failures, only these tests, or everything. */
+  repeat: (id: number, what: { failed?: boolean; names?: string[] }, confirmed: boolean) => request<Run>('POST', `/runs/${id}/repeat`, { ...what, confirmed }),
+  openTrace: (id: number, path: string) => request<void>('POST', `/runs/${id}/trace`, { path }),
+  tests: (project: number, folder?: string) => request<TestsHistory>('GET', `/projects/${project}/tests${query({ tests: folder })}`),
+  presets: (project: number) => request<PresetInfo[]>('GET', `/projects/${project}/presets`),
+  startPreset: (project: number, name: string, confirmed: boolean) => request<Run>('POST', `/projects/${project}/presets/start`, { name, confirmed }),
+  coverage: (project: number) => request<CoverageState>('GET', `/projects/${project}/coverage`),
+  scanCoverage: (project: number, branches: Record<string, string>) => request<CoverageState>('POST', `/projects/${project}/coverage/scan`, { branches }),
   fileUrl: (id: number, path: string) => `/api/runs/${id}/files/${path.split('/').map(segment).join('/')}`,
 };

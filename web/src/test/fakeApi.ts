@@ -37,10 +37,10 @@ export const run = (over: Partial<Run> = {}): Run => ({
     { stage: 'REPORT', status: 'DONE', seconds: 2 },
   ],
   counts: { passed: 10, new: 0, known: 0, flaky: 0, skipped: 1 },
-  createdAt: '2026-12-24T16:05:00Z', finishedAt: '2026-12-24T16:36:00Z', ...over,
+  createdAt: '2026-12-24T16:05:00Z', finishedAt: '2026-12-24T16:36:00Z', chosenTests: null, expectedTests: null, origin: null, averageSeconds: 2, ...over,
 });
 export const result = (over: Partial<TestResult> = {}): TestResult => ({
-  name: 'CartTest.adds_item', status: 'PASSED', seconds: 1.5, cause: null, details: null, attachments: [], label: null, ...over,
+  name: 'CartTest.adds_item', status: 'PASSED', seconds: 1.5, cause: null, details: null, attachments: [], label: null, kind: null, ...over,
 });
 
 interface World {
@@ -85,6 +85,13 @@ export function fakeApi(world: World = {}, ...over: HttpHandler[]): Sent[] {
       return found ? HttpResponse.json(found) : HttpResponse.json({ error: 'not_found', message: 'Run not found.' }, { status: 404 });
     }),
     http.get('/api/runs/:id/results', ({ params }) => HttpResponse.json(world.results?.[Number(params.id)] ?? [])),
+    http.get('/api/runs/:id/stats', () => HttpResponse.json({ stats: null })),
+    http.post('/api/runs/:id/relabel', () => HttpResponse.json(run())),
+    http.post('/api/runs/:id/repeat', () => HttpResponse.json(run({ id: 131, status: 'QUEUED' }))),
+    http.get('/api/projects/:id/tests', () => HttpResponse.json({ runs: [], tests: [] })),
+    http.get('/api/projects/:id/presets', () => HttpResponse.json([])),
+    http.post('/api/projects/:id/presets/start', () => HttpResponse.json(run({ id: 132, status: 'QUEUED' }))),
+    http.get('/api/projects/:id/coverage', () => HttpResponse.json({ coverage: null, unlinked: [], last: {} })),
     http.get('/api/runs/:id/log', () => HttpResponse.json({ from: 0, lines: [] })),
     http.post('/api/runs/:id/stop', () => new HttpResponse(null, { status: 204 })),
   );

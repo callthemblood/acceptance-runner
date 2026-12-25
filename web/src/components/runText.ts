@@ -1,4 +1,4 @@
-import type { Counts, FailureLabel, RunStatus, Stage } from '../api/types';
+import type { Counts, FailureKind, FailureLabel, RunStatus, Stage } from '../api/types';
 import type { Tone } from './ui';
 
 export const STATUS: Record<RunStatus, [string, Tone]> = {
@@ -10,6 +10,13 @@ export const STAGE: Record<Stage, string> = { BRANCHES: 'Branches', BUILD: 'Buil
 
 export const isActive = (status: RunStatus) => status === 'QUEUED' || status === 'RUNNING';
 export const total = (c: Counts) => c.passed + c.new + c.known + c.flaky + c.skipped;
+
+export const KIND: Record<FailureKind, string> = {
+  NETWORK: 'Network', ELEMENT: 'Element', TIMEOUT: 'Timeout', ASSERTION: 'Wrong result', BROWSER: 'Browser', OTHER: 'Other',
+};
+export const percent = (share: number) => `${share === 1 ? 100 : Math.min(99.9, Math.round(share * 1000) / 10)}%`;
+/** Short times keep a digit after the point, where it still says something. */
+export const seconds = (s: number) => (s < 1 ? `${Math.round(s * 1000)} ms` : s < 10 ? `${s.toFixed(1)} s` : duration(s));
 
 export function duration(seconds: number): string {
   const s = Math.round(seconds);
