@@ -97,3 +97,9 @@ test('Replace it with mine saves over the version just seen', async () => {
   await user.click(await screen.findByRole('button', { name: 'Replace it with mine' }));
   await waitFor(() => expect(puts(sent)[1]!.baseHash).toBe('h5'));
 });
+
+test('a folder that is the whole repository is called so', async () => {
+  fakeApi();
+  openApp('/configuration');
+  expect(await screen.findByRole('row', { name: /crm-api.*Whole repository/ })).toBeVisible();
+});

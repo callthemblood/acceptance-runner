@@ -57,7 +57,7 @@ function Form({ config, draft }: { config: ProjectConfig; draft: Draft }) {
                 <tr key={key}>
                   <th scope="row">{key}</th><td className="mono">{repo.url}</td>
                   <td><input className="mono" aria-label={`Default branch of ${key}`} aria-invalid={wrong(`repos.${key}.branch`)} value={repo.branch ?? ''} onChange={(e) => draft.change(setIn(draft.text, ['repos', key, 'branch'], e.target.value))} /></td>
-                  <td><Link to={`/configuration/folders/${encodeURIComponent(key)}`}>{folders.length === 0 ? 'Set up folders' : folders.map((f) => f.path).join(', ')}</Link></td>
+                  <td><Link to={`/configuration/folders/${encodeURIComponent(key)}`}>{folders.length === 0 ? 'Set up folders' : folders.map((f) => (f.path === '/' ? 'Whole repository' : f.path)).join(', ')}</Link></td>
                 </tr>
               );
             })}

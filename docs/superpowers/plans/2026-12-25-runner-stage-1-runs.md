@@ -40,6 +40,17 @@
 4. **Git просить пароль або ключ недоступний.** Ран падає зі зрозумілою причиною, а не висить. Тест: завдання 3.
 5. **Команда тестів упала до першого тесту або звіт порожній.** Ран не зелений. Тест: завдання 7.
 
+## Рішення під час виконання
+
+Завдання 10–12 зроблені першими; сервер (завдання 1–9) має відповідати контракту `web/src/api/types.ts` і `web/src/api/client.ts`.
+
+- **Живі лічильники.** Додано подію SSE `progress {passed, failed, skipped, total|null}`. Selenium: XML-файли в міру появи. Playwright: рядки репортера `list`.
+- **Лог.** `GET /runs/{id}/log` повертає `{from, lines}` (останні 2000 рядків), подія `log` має номер рядка `n`: `{source, n, line}`. Так після перепідключення рядки не дублюються.
+- **Новий ран.** `POST /runs` має `confirmed`; `environment` може бути `null`, коли застосунок запускають тести.
+- **Історія.** `GET /runs` повертає новіші рани першими, з `counts {passed, new, known, flaky, skipped}`.
+- **Коди помилок** у полі `error`: `commands_not_approved` (409, `commands`, `hash`), `confirmation_required` (409), `config_changed` (409, `text`, `hash`), `invalid_config` (422, `errors`), `git` (502), `not_found` (404). Завжди є `message`.
+- **Шлях до проєкту.** Якщо `runner.yaml` ще немає, `POST /projects` створює його.
+
 ## Структура
 
 ```
@@ -358,15 +369,15 @@ class RunQueue { fun submit(r: RunRequest): Run; fun stop(id: Long); fun events(
 
 **Interfaces — Produces:** `api` з функціями на кожен шлях завдання 9; компоненти `Tabs, Button, Select, Card, Table, Chip, StageBar`. Вигляд за макетами 1 і 1a.
 
-- [ ] **Step 1: Написати тести, що падають:** проєкт із кількома репозиторіями показує гілку для кожного; проєкт з одним репозиторієм показує одну гілку й список папок; `Take tests from another branch` надсилає іншу гілку лише для папки тестів; 409 із командами показує їх і кнопку `Approve and run`; вибір `Only failures of run N` надсилає назви впалих тестів; без проєктів видно `Add a project`.
-- [ ] **Step 2:** `npm --prefix web test`. FAIL. **Step 3:** Реалізувати; Gradle збирає `web` і кладе в ресурси сервера. **Step 4:** PASS. **Step 5:** `git commit -m "Add the New run page"`
+- [x] **Step 1: Написати тести, що падають:** проєкт із кількома репозиторіями показує гілку для кожного; проєкт з одним репозиторієм показує одну гілку й список папок; `Take tests from another branch` надсилає іншу гілку лише для папки тестів; 409 із командами показує їх і кнопку `Approve and run`; вибір `Only failures of run N` надсилає назви впалих тестів; без проєктів видно `Add a project`.
+- [x] **Step 2:** `npm --prefix web test`. FAIL. **Step 3:** Реалізувати; Gradle збирає `web` і кладе в ресурси сервера. **Step 4:** PASS. **Step 5:** `git commit -m "Add the New run page"`
 
 ### Task 11: Current run і History
 
 **Files:** Create `web/src/pages/{CurrentRun,History}/*`; Test поруч
 
-- [ ] **Step 1: Написати тести, що падають:** події SSE змінюють етапи й лічильники; після розриву з'єднання дані перечитуються; `Stop` питає підтвердження; лог має перемикач Tests / Application і показує останні 2000 рядків; падіння відкриває причину, скриншот і посилання на trace; у History фільтри потрапляють в адресу сторінки, `None new` і `N new` відповідають даним, порівняння та нестабільні тести показані; порожня історія пояснює, як запустити перший ран.
-- [ ] **Step 2:** FAIL. **Step 3:** Реалізувати за макетами 2 і 4. **Step 4:** PASS. **Step 5:** `git commit -m "Add Current run and History pages"`
+- [x] **Step 1: Написати тести, що падають:** події SSE змінюють етапи й лічильники; після розриву з'єднання дані перечитуються; `Stop` питає підтвердження; лог має перемикач Tests / Application і показує останні 2000 рядків; падіння відкриває причину, скриншот і посилання на trace; у History фільтри потрапляють в адресу сторінки, `None new` і `N new` відповідають даним, порівняння та нестабільні тести показані; порожня історія пояснює, як запустити перший ран.
+- [x] **Step 2:** FAIL. **Step 3:** Реалізувати за макетами 2 і 4. **Step 4:** PASS. **Step 5:** `git commit -m "Add Current run and History pages"`
 
 ### Task 12: Configuration і Folders
 
@@ -374,7 +385,7 @@ class RunQueue { fun submit(r: RunRequest): Run; fun stop(id: Long); fun events(
 
 **Interfaces — Produces:** `setIn(text: string, path: (string | number)[], value: unknown): string`, `removeIn(text, path)`
 
-- [ ] **Step 1: Написати тести, що падають:**
+- [x] **Step 1: Написати тести, що падають:**
 
 ```ts
 it('keeps comments and the release section', () => {
@@ -385,7 +396,7 @@ it('keeps comments and the release section', () => {
 
 Також: 409 під час збереження показує `The file changed on disk` з вибором `Reload` або `Keep editing`; 422 підсвічує поле; сканування показує пропозиції й нічого не зберігає до `Save`; повторне сканування не міняє вже налаштованих папок; папку можна додати руками; вибір PAGES записує `pages` застосунку, PART і SKIP нічого не записують.
 
-- [ ] **Step 2:** FAIL. **Step 3:** Реалізувати за макетами 6 і 6a на `parseDocument` з пакета `yaml`. **Step 4:** PASS. **Step 5:** `git commit -m "Edit configuration and folders"`
+- [x] **Step 2:** FAIL. **Step 3:** Реалізувати за макетами 6 і 6a на `parseDocument` з пакета `yaml`. **Step 4:** PASS. **Step 5:** `git commit -m "Edit configuration and folders"`
 
 ### Task 13: Приклади й наскрізна перевірка
 

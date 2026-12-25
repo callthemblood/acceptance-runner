@@ -66,5 +66,5 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 .folder { width: 100%; justify-content: space-between; gap: 16px; padding: 8px 14px; background: var(--card); color: var(--ink); border-color: transparent; text-align: left; font-weight: 400; }
 .folder[aria-pressed=true] { background: var(--selected); }
 .shot { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
-@media (max-width: 600px) { main { padding: 20px 16px; } .top { padding: 0 16px; } }
+@media (max-width: 760px) { main { padding: 20px 16px; } .top { padding: 8px 16px 0; } .top nav { order: 1; flex: 1 0 100%; } .top nav a { padding: 10px 2px; white-space: nowrap; } }
 button.link { min-height: 28px; padding: 0; border: 0; background: none; color: var(--link); text-decoration: underline; text-align: left; justify-content: flex-start; font-weight: 400; }
