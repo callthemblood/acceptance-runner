@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -20,6 +22,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectories
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
 
 /** Kept here because an unreachable lock is released. */
 private lateinit var lock: FileLock
@@ -36,8 +39,11 @@ fun main(args: Array<String>) {
 
     val app = App(home)
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-    // The run itself is marked as interrupted on the next start.
-    Runtime.getRuntime().addShutdownHook(Thread { app.processes.stopAll() })
+    // Also for Ctrl+C: containers and tests must not go on without Runner. What this does not manage is cleaned up on the next start.
+    Runtime.getRuntime().addShutdownHook(Thread {
+        runBlocking { withTimeoutOrNull(60.seconds) { app.queue.close() } }
+        app.processes.stopAll()
+    })
     embeddedServer(CIO, port = port, host = "127.0.0.1") { runner(app, port) }.start()
     app.queue.start(scope)
     scope.launch(Dispatchers.IO) { while (true) { app.retention.clean(); delay(1.days) } }
@@ -45,6 +51,11 @@ fun main(args: Array<String>) {
     val address = "http://127.0.0.1:$port"
     println("Runner is ready at $address. Press Ctrl+C to stop it.")
     if ("--no-open" !in args) openBrowser(address)
+    if ("--attached" in args) {
+        // The desktop application holds the other end. It closes when the application ends, even after a crash.
+        while (System.`in`.read() != -1) { /* nothing is sent */ }
+        exitProcess(0)
+    }
     Thread.currentThread().join()
 }
 

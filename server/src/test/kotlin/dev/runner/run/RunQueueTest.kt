@@ -211,4 +211,20 @@ class RunQueueTest {
         delay(100)
         assertEquals(1, work.order.count { it == first })
     }
+
+    @Test fun `closing Runner ends the active run and leaves the waiting one for the next start`() = runBlocking {
+        approve(); work.finish = false; queue.start(scope)
+        val active = queue.submit(request()).id; val waiting = queue.submit(request()).id
+        awaitStatus(active, RunStatus.RUNNING)
+        withTimeout(10.seconds) { queue.close() }
+        assertEquals(RunStatus.INTERRUPTED to "Runner was closed during this run.", store.get(active)!!.let { it.status to it.reason })
+        delay(100)
+        assertEquals(RunStatus.QUEUED, store.get(waiting)!!.status)
+        assertEquals(listOf(active), work.order)
+    }
+
+    @Test fun `closing without an active run ends at once`() = runBlocking {
+        queue.start(scope)
+        withTimeout(5.seconds) { queue.close() }
+    }
 }

@@ -57,6 +57,7 @@ val npmBuild by tasks.registering(Exec::class) {
     workingDir(web)
     commandLine("npm", "run", "build")
     inputs.dir(web.dir("src"))
+    inputs.dir(web.dir("public"))
     inputs.files(web.file("index.html"), web.file("package-lock.json"), web.file("vite.config.ts"), web.file("tsconfig.json"))
     outputs.dir(web.dir("dist"))
 }

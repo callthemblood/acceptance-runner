@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Runner</string>
+  <key>CFBundleDisplayName</key><string>Runner</string>
+  <key>CFBundleIdentifier</key><string>dev.runner.desktop</string>
+  <key>CFBundleExecutable</key><string>Runner</string>
+  <key>CFBundleIconFile</key><string>Runner</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.0</string>
+  <key>CFBundleVersion</key><string>0</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <!-- Filled in by scripts/update-app.sh -->
+  <key>RunnerSource</key><string></string>
+  <key>RunnerCommit</key><string></string>
+</dict>
+</plist>

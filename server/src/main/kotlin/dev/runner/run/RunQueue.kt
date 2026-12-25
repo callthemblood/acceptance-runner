@@ -13,6 +13,7 @@ import dev.runner.tests.Selection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -39,6 +40,7 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
     private val events = RunEvents { id -> store.get(id)?.takeIf { !it.status.isActive }?.let { RunEvent.Finished(it.status, it.reason) } }
     private val added = Channel<Unit>(Channel.CONFLATED)
     private var current: Pair<Long, Job>? = null
+    private var closed = false
     /** Runs whose end could not be stored. They wait for the next start of Runner. */
     private val unstored = mutableSetOf<Long>()
 
@@ -61,12 +63,19 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
         if (run.status == RunStatus.QUEUED) end(run, RunStatus.STOPPED, null)
     }
 
+    /** For when Runner is closing: ends the active run with its application, and starts no other. */
+    suspend fun close() {
+        val (id, job) = synchronized(this) { closed = true; current } ?: return
+        job.cancelAndJoin()
+        store.get(id)?.takeIf { it.status == RunStatus.STOPPED }?.let { store.update(it.copy(status = RunStatus.INTERRUPTED, reason = CLOSED)) }
+    }
+
     fun start(scope: CoroutineScope) {
         scope.launch {
             for (run in store.withStatus(RunStatus.RUNNING)) {
                 val (config, dir) = usableConfig(run)
                 guarded(run) { work.cleanUp(run, config, dir) }
-                end(run, RunStatus.INTERRUPTED, "Runner was closed during this run.")
+                end(run, RunStatus.INTERRUPTED, CLOSED)
             }
             while (true) {
                 val (id, job) = next(this) ?: run { added.receive(); null } ?: continue
@@ -86,6 +95,7 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
     }
 
     @Synchronized private fun next(scope: CoroutineScope): Pair<Long, Job>? {
+        if (closed) return null
         val run = store.withStatus(RunStatus.QUEUED).firstOrNull { it.id !in unstored } ?: return null
         val job = scope.launch { execute(run) }
         return (run.id to job).also { current = it }
@@ -136,5 +146,8 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
         return request.copy(refs = used.mapValues { (key, folder) -> request.refs[key] ?: config.repos.getValue(folder.repo).branch })
     }
 
-    private companion object { val LOG = LoggerFactory.getLogger(RunQueue::class.java)!! }
+    private companion object {
+        const val CLOSED = "Runner was closed during this run."
+        val LOG = LoggerFactory.getLogger(RunQueue::class.java)!!
+    }
 }

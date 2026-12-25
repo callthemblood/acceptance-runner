@@ -25,6 +25,18 @@ The page opens at http://127.0.0.1:7070. Add `--args=--no-open` to leave the bro
 
 Logs and screenshots are deleted after 30 days. Test results stay.
 
+## Runner as a Mac application
+
+```sh
+scripts/update-app.sh
+```
+
+This takes new changes of the current branch from GitHub, builds `Runner.app` and puts it on the Desktop. Run it again after every change: it replaces the application and opens it. The old version stays until the new one has started once. `--local` builds the files as they are, without GitHub.
+
+The application also looks for new changes itself and offers to update. It has a window of its own, brings its own Java and uses the settings of your terminal, such as `PATH`. Closing the window leaves runs going. Quit ends them and stops their containers.
+
+It needs macOS 14 or newer, and Xcode or Apple's command line tools to build. The signature is a local one, so the application is meant for the computer that built it. To give it to others, build with `RUNNER_SIGN_IDENTITY` set to your Apple Developer ID.
+
 ## Try it on the examples
 
 ```sh
@@ -93,7 +105,7 @@ known_failures:
 
 **Build caches.** If Gradle takes test results from its build cache, the run ends with an error, because nothing was tested. Add `--rerun` after the test task: `./gradlew test --rerun --tests {filter}`.
 
-**If Runner is closed during a run,** its containers stay until the next start of Runner, which removes them.
+**If you close Runner during a run,** it ends the tests and stops the application first. The run is marked as Interrupted, and waiting runs start next time. After a crash, containers are removed on the next start.
 
 **Commands need your approval.** `runner.yaml` starts commands on your computer. When any of them changes, Runner shows them and asks before the next run.
 
