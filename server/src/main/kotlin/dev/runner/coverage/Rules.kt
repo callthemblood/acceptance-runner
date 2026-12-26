@@ -11,19 +11,24 @@ import kotlin.io.path.invariantSeparatorsPathString
 
 object Rules {
     /**
-     * Rules that the documents define. A document mentions many ids, but defines one where a table row, a heading or an item of a list begins with it.
+     * Rules that the documents define. A document mentions many ids, but defines one where a table row, a heading or an item of a list begins with it,
+     * or where an item of a list ends with it in brackets, as in `- Mail is sent once. (ORD-3, decided)`.
      * [id] is the pattern of an id.
      */
     fun read(root: Path, files: List<String>, id: Regex): List<CoveredRule> {
         val start = Regex("""^\s*(?:\||#{1,6}\s|[-*+]\s|\d+\.\s)?\s*(?:\[[ x]]\s*)?[*_`\[]*(${id.pattern})\b[*_`\]]*(?!-)(.*)$""")
-        return files.flatMap { findFiles(root, it) }.distinct().flatMap { file ->
-            file.readText().lines().mapNotNull { line ->
+        val end = Regex("""^\s*(?:[-*+]|\d+\.)\s+(.+?)\s*\((${id.pattern})(?:\s*[,;:][^()]*)?\)\.?\s*$""")
+        val texts = files.flatMap { findFiles(root, it) }.distinct().associate { root.relativize(it).invariantSeparatorsPathString to it.readText().lines() }
+        val first = texts.flatMap { (file, lines) ->
+            lines.mapNotNull { line ->
                 val match = start.find(line) ?: return@mapNotNull null
                 val marked = line.trimStart().firstOrNull() in setOf('|', '#', '-', '*', '+', '`', '_', '[') || match.groupValues.last().trimStart().startsWith(":")
                 if (!marked) return@mapNotNull null
-                CoveredRule(match.groupValues[1], plain(match.groupValues.last()), root.relativize(file).invariantSeparatorsPathString, emptyList())
+                CoveredRule(match.groupValues[1], plain(match.groupValues.last()), file, emptyList())
             }
-        }.distinctBy { it.id }
+        }
+        val last = texts.flatMap { (file, lines) -> lines.mapNotNull { line -> end.find(line)?.let { CoveredRule(it.groupValues[2], plain(it.groupValues[1]), file, emptyList()) } } }
+        return (first + last).distinctBy { it.id }
     }
 
     /** The first cell with words after the id, or the rest of the line. */

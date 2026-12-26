@@ -51,7 +51,7 @@ test('tags, pages without elements and rules', async () => {
   };
   fakeApi({}, http.get('/api/projects/1/coverage', () => HttpResponse.json({ ...state, coverage: c })));
   const user = openApp('/coverage');
-  expect(await screen.findByRole('row', { name: 'old_page old page No testsLooked for @old_page' })).toBeVisible();
+  expect(await screen.findByRole('row', { name: 'old_page No testsLooked for @old_page' })).toBeVisible();
   expect(screen.queryByText('Elements in tests')).toBeNull();
   expect(screen.getByText('As Playwright lists them')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'cart' }));

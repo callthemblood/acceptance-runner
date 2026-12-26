@@ -82,7 +82,7 @@ function Matrix({ state, coverage: c }: { state: CoverageState; coverage: NonNul
             const covered = p.elements.filter((e) => e.tests.length > 0).length;
             return [
               <tr key={key(p)}>
-                <th scope="row"><button type="button" className="link mono" aria-expanded={open === key(p)} onClick={() => setOpen(open === key(p) ? null : key(p))}>{p.path}</button><br /><span className="quiet">{p.name}{several && `, ${p.folder}`}</span></th>
+                <th scope="row"><button type="button" className="link mono" aria-expanded={open === key(p)} onClick={() => setOpen(open === key(p) ? null : key(p))}>{p.path}</button>{(several || p.name !== p.path.replace(/[_-]/g, ' ')) && <><br /><span className="quiet">{p.name}{several && `, ${p.folder}`}</span></>}</th>
                 {elements.length > 0 && <td style={{ minWidth: 170 }}>{p.elements.length > 0
                   ? <><div className="bar" aria-hidden="true">{covered > 0 && <span className="accent" style={{ width: `${(100 * covered) / p.elements.length}%` }} />}</div><span className="quiet">{covered} of {p.elements.length}</span></>
                   : <span className="quiet">None found</span>}</td>}

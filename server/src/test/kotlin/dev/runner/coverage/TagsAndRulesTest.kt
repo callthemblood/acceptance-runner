@@ -116,13 +116,15 @@ class TagsAndRulesTest {
             | CRT-5 | Never tested, unlike CRT-1. | |
             - **CRT-2**: adds up
             ### CRT-3 Paying
-            | 25 Dec | Changed CRT-7 | |
+            | 25 Dec | Changed CRT-7 (CRT-7) | |
+            - The bar has four items. (CRT-6, decided with `x`)
+            - Mentions a rule (CRT-5).
         """)
         temp.file("doc/other.md", "| CRT-1 | Again |")
         val rules = Rules.read(temp, listOf("doc/**/*.md"), Regex(CoverageConfig().ruleId))
-        assertEquals(listOf("CRT-1" to "The cart keeps items.", "CRT-5" to "Never tested, unlike CRT-1.", "CRT-2" to "adds up", "CRT-3" to "Paying"), rules.map { it.id to it.text })
+        assertEquals(listOf("CRT-1" to "The cart keeps items.", "CRT-5" to "Never tested, unlike CRT-1.", "CRT-2" to "adds up", "CRT-3" to "Paying", "CRT-6" to "The bar has four items."), rules.map { it.id to it.text })
         val coverage = scan(CoverageConfig(rules = listOf("doc/**/*.md")), listOf(ListedTest("CRT-1, CRT-8: x", emptySet(), "a", 1), ListedTest("CRT-11: y", emptySet(), "a", 2)), rules)
-        assertEquals(mapOf("CRT-1" to 1, "CRT-5" to 0, "CRT-2" to 0, "CRT-3" to 0), coverage.rules.associate { it.id to it.tests.size })
+        assertEquals(mapOf("CRT-1" to 1, "CRT-5" to 0, "CRT-2" to 0, "CRT-3" to 0, "CRT-6" to 0), coverage.rules.associate { it.id to it.tests.size })
         assertEquals(listOf("CRT-11", "CRT-8"), coverage.unknownRules.keys.toList())
     }
 
