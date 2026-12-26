@@ -60,7 +60,7 @@ class TagsAndRulesTest {
         wrapped()
         val coverage = scan()
         assertEquals(mapOf("check_out" to listOf("CRT-1, CRT-2", "CRT-3"), "export" to emptyList(), "home" to listOf("CRT-1, CRT-2", "CRT-3"), "pay_ments" to listOf("CRT-3"), "payments" to emptyList(), "old_page" to emptyList()), coverage.links())
-        assertEquals("@old_page" to "tag @home", coverage.pages.last().tag to coverage.pages.single { it.path == "home" }.tests.first().via)
+        assertEquals("@old_page" to "tag @home", coverage.pages.single { it.path == "old_page" }.tag to coverage.pages.single { it.path == "home" }.tests.first().via)
         assertEquals(listOf("@smoke"), coverage.otherTags)
         assertEquals(listOf("1 test has a title that is put together while the tests load, so the code does not say it. Set coverage.tests to list for a Playwright folder."), coverage.problems)
         assertEquals("code", coverage.source)
