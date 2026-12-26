@@ -5,26 +5,64 @@ import dev.runner.evidence.StepText
 import dev.runner.evidence.withoutSecrets
 import java.nio.file.Path
 
-/** A test as its report will name it. [code] is everything that runs for it: its body, the preparation and the helpers of its class. */
-class TestCase(val name: String, val body: String, val before: String, val code: String, val variables: Map<String, String>)
+/**
+ * A test as its report will name it. [computed]: the title is put together while the tests load, so the name here is not the real one. [code] is everything that runs for it: its body, the preparation and the helpers of its class.
+ */
+class TestCase(
+    val name: String, val body: String, val before: String, val code: String, val variables: Map<String, String>,
+    val tags: Set<String> = emptySet(), val file: String = "", val line: Int = 0, val computed: Boolean = false,
+)
 
 /** Finds tests in the source code of a tests folder: JUnit and TestNG in Kotlin and Java, Playwright in TypeScript and JavaScript. */
 object TestSources {
     private val JVM_TEST = Regex("""@(?:org\.junit\.[\w.]*)?(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\b""")
     private val JVM_BEFORE = Regex("""@(?:BeforeEach|BeforeMethod|Before|BeforeAll|BeforeClass|BeforeTest)\b""")
+    private val TAG = Regex("""@[^\s"'`,\])]+""")
+    private val JVM_TAG = Regex("""@Tag\s*\(\s*(?:value\s*=\s*)?"([^"]+)"|\bgroups\s*=\s*(?:[\[{]\s*)?((?:"[^"]+"\s*,?\s*)+)""")
     private val SPEC = Regex("""\.(spec|test)\.[cm]?[jt]sx?$""")
 
-    fun find(folder: Path): List<TestCase> {
+    fun find(folder: Path): List<TestCase> = all(folder).filter { !it.computed }
+
+    /** Also those with a computed title. */
+    fun all(folder: Path): List<TestCase> {
         val jvm = sourceFiles(folder, "kt", "java").flatMap { (file, text) -> if ("@" in text) jvm(Code(text), file.endsWith(".kt")) else emptyList() }
         val scripts = sourceFiles(folder, "ts", "js", "mts", "mjs", "cts", "cjs", "tsx", "jsx")
         // Playwright names files from the folder with the tests.
         val config = scripts.entries.firstOrNull { it.key.substringBeforeLast('.').let { name -> name == "playwright.config" } }?.value
         val root = config?.let { Regex("""\btestDir\s*:\s*['"](?:\./)?([^'"]+?)/?['"]""").find(it) }?.groupValues?.get(1)?.takeIf { it != "." }
-        val specs = scripts.filterKeys { SPEC.containsMatchIn(it) }.flatMap { (file, text) -> playwright(Code(text), if (root != null) file.removePrefix("$root/") else file) }
+        val words = wrappers(scripts.values)
+        val specs = scripts.filterKeys { SPEC.containsMatchIn(it) }.flatMap { (file, text) -> playwright(Code(text), if (root != null) file.removePrefix("$root/") else file, words) }
         return jvm + specs
     }
 
-    private class Method(val name: String, val body: IntRange, val isTest: Boolean, val isBefore: Boolean, val at: Int)
+    /** The words that begin a test and a group: `test` and `describe`, and what the project calls its own versions of them. */
+    private class Words(val tests: Set<String>, val groups: Set<String>)
+
+    private fun wrappers(sources: Collection<String>): Words {
+        val tests = mutableSetOf("test", "it"); val groups = mutableSetOf("describe")
+        val given = Regex("""\b(?:const|let|var)\s+(\w+)\s*(?::[^=;]+)?=\s*(\w+)((?:\s*\.\s*\w+)*)\s*(<|\(|;|\n|$)""")
+        val renamed = Regex("""\b(\w+)\s+as\s+(\w+)\b""")
+        val codes = sources.filter { "=" in it || " as " in it }.map { Code(it).bare }
+        // A wrapper can wrap another one, from any file.
+        do {
+            val before = tests.size + groups.size
+            for (code in codes) {
+                for (match in given.findAll(code)) {
+                    val (name, base, path) = match.destructured; val parts = path.split('.').map(String::trim).filter(String::isNotEmpty); val called = match.groupValues[4] == "(" || match.groupValues[4] == "<"
+                    when {
+                        base in tests && "describe" in parts && !called -> groups += name
+                        base in groups && !called -> groups += name
+                        base in tests && (parts == listOf("extend") || parts.isEmpty() && !called) -> tests += name
+                        base == "mergeTests" -> tests += name
+                    }
+                }
+                for (match in renamed.findAll(code)) { val (from, to) = match.destructured; if (from in tests) tests += to; if (from in groups) groups += to }
+            }
+        } while (tests.size + groups.size > before)
+        return Words(tests, groups)
+    }
+
+    private class Method(val name: String, val body: IntRange, val isTest: Boolean, val isBefore: Boolean, val at: Int, val tags: Set<String> = emptySet())
 
     private fun jvm(code: Code, kotlin: Boolean): List<TestCase> {
         val pack = Regex("""^\s*package\s+([\w.]+)""", RegexOption.MULTILINE).find(code.bare)?.groupValues?.get(1)
@@ -44,7 +82,7 @@ object TestSources {
             val above = plain.substring(previous, match.range.first)
             val name = code.text.substring(match.groups[1]!!.range).trim('`')
             if (name in setOf("if", "for", "while", "switch", "catch", "return", "new")) return@mapNotNull null
-            Method(name, body, marks.findAll(above).any { JVM_TEST.matches(it.value) }, marks.findAll(above).any { JVM_BEFORE.matches(it.value) }, match.range.first)
+            Method(name, body, marks.findAll(above).any { JVM_TEST.matches(it.value) }, marks.findAll(above).any { JVM_BEFORE.matches(it.value) }, match.range.first, jvmTags(code.text.substring(previous, match.range.first)))
         }.toList()
 
         return methods.filter { it.isTest }.mapNotNull { test ->
@@ -58,9 +96,17 @@ object TestSources {
                 name = listOfNotNull(pack, around.joinToString("$") { it.first }).joinToString(".") + "." + test.name,
                 body = body, before = text(before), code = body + "\n" + text(before) + "\n" + text(helpers),
                 variables = variables(code.bare.substring(around.first().second.first, minOf(around.first().second.last + 1, code.bare.length))),
+                tags = test.tags + around.flatMap { (_, body) ->
+                    val from = plain.lastIndexOfAny(charArrayOf('}', ';', '{'), body.first - 1).coerceAtLeast(0)
+                    jvmTags(code.text.substring(from, body.first))
+                },
             )
         }
     }
+
+    private fun jvmTags(marks: String): Set<String> = JVM_TAG.findAll(marks).flatMap { match ->
+        if (match.groupValues[1].isNotEmpty()) listOf(match.groupValues[1]) else Regex("\"([^\"]+)\"").findAll(match.groupValues[2]).map { it.groupValues[1] }.toList()
+    }.map { "@" + it.removePrefix("@") }.toSet()
 
     /** The code with blank brackets after annotations, as in `@CsvSource({ "a", "b" })`, whose braces are not blocks. */
     private fun withoutArguments(code: Code): String {
@@ -101,20 +147,24 @@ object TestSources {
         for (match in Regex("""\b([A-Z]\w*)\s+(\w+)\s*(?:=|;)""").findAll(bare)) putIfAbsent(match.groupValues[2], match.groupValues[1])
     }
 
-    private fun playwright(code: Code, file: String): List<TestCase> {
-        class Block(val title: String, val body: IntRange)
+    private fun playwright(code: Code, file: String, words: Words): List<TestCase> {
+        class Block(val title: String, val body: IntRange, val tags: Set<String>, val at: Int)
         fun blocks(rule: String) = Regex(rule).findAll(code.bare).mapNotNull { match ->
             val open = match.range.last
-            code.stringAt(open + 1)?.takeIf { "\${" !in it }?.let { Block(it, open..code.close(open)) }
+            val title = code.stringAt(open + 1) ?: return@mapNotNull null
+            val details = code.parts(open).getOrNull(1)?.let(code::firstNonBlank)?.takeIf { code.bare[it] == '{' }?.let { code.fields(it)["tag"] }?.let(code::stringsIn).orEmpty()
+            Block(title, open..code.close(open), (TAG.findAll(title).map { it.value } + details).toSet(), match.range.first)
         }.toList()
-        val groups = blocks("""(?<![\w.])(?:test\.)?describe(?:\.\w+)*\s*\(""")
-        val hooks = Regex("""(?<![\w.])(?:test\.)?beforeEach\s*\(""").findAll(code.bare).map { it.range.last..code.close(it.range.last) }.toList()
+        val tests = words.tests.joinToString("|"); val groupWords = words.groups.joinToString("|")
+        val groups = blocks("""(?<![\w.])(?:(?:$tests)\.)?(?:$groupWords)(?:\.\w+)*\s*\(""")
+        val hooks = Regex("""(?<![\w.])(?:(?:$tests)\.)?beforeEach\s*\(""").findAll(code.bare).map { it.range.last..code.close(it.range.last) }.toList()
         val variables = variables(code.bare)
-        return blocks("""(?<![\w.])(?:test|it)(?:\.(?:only|skip|fixme|fail|slow))?\s*\(""").map { test ->
+        return blocks("""(?<![\w.])(?:$tests)(?:\.(?:only|skip|fixme|fail|slow))?\s*\(""").map { test ->
             val around = groups.filter { test.body.first in it.body }.sortedBy { it.body.first }
             val before = hooks.filter { hook -> groups.filter { hook.first in it.body }.all { it in around } }.joinToString("\n") { code.text.substring(it.first, minOf(it.last + 1, code.text.length)) }
             val body = code.text.substring(test.body.first, minOf(test.body.last + 1, code.text.length))
-            TestCase((listOf(file) + around.map { it.title } + test.title).joinToString(" › "), body, before, body + "\n" + before, variables)
+            val titles = around.map { it.title } + test.title
+            TestCase((listOf(file) + titles).joinToString(" › "), body, before, body + "\n" + before, variables, around.flatMap { it.tags }.toSet() + test.tags, file, code.text.substring(0, test.at).count { it == '\n' } + 1, titles.any { "\${" in it })
         }
     }
 

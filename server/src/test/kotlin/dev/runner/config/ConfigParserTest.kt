@@ -186,4 +186,48 @@ class ConfigParserTest {
         assertEquals("presets.0.days", preset("name: N, tests: t, schedule: '02:00', days: [someday]").field)
         assertContains(preset("name: N, tests: t, environment: stage, schedule: '02:00'").message, "confirmation")
     }
+
+    @Test fun `commands can be lists, and variables, services and conditions are read`() {
+        val config = ok("""
+            project: P
+            repos: { r: { url: u, branch: b } }
+            env: { TZ: UTC, PORT: 8080, EMPTY: }
+            folders:
+              api: { repo: r, use: app, build: [npm ci, "test -f x || make"] }
+              t: { repo: r, use: tests, framework: playwright, run: x, before: ./seed.sh, after: ./clean.sh, timeout: 20m, max_failures: 5, env: { LOCALE: pl } }
+            environments:
+              local:
+                start: up
+                ready: [http://localhost:1/a, tcp://localhost:5432]
+                ready_text: Started
+                ready_status: 401
+                services: { mail: { folder: api, start: mailpit, ready: tcp://localhost:1025 } }
+        """.trimIndent())
+        assertEquals(mapOf("TZ" to "UTC", "PORT" to "8080", "EMPTY" to ""), config.env)
+        assertEquals("npm ci && { test -f x || make\n}", config.folders.getValue("api").build)
+        val tests = config.folders.getValue("t")
+        assertEquals(listOf("./seed.sh", "./clean.sh", "20m", "5", "pl"), listOf(tests.before, tests.after, "${tests.timeout}", "${tests.maxFailures}", tests.env["LOCALE"]))
+        val local = config.environments.getValue("local")
+        assertEquals(listOf("http://localhost:1/a", "tcp://localhost:5432"), local.ready)
+        assertEquals(Triple("Started", 401, "mailpit"), Triple(local.readyText, local.readyStatus, local.services.getValue("mail").start))
+        assertEquals(listOf("./seed.sh", "./clean.sh", "LOCALE=pl", "mailpit", "TZ=UTC"), config.commands().filter { it in setOf("./seed.sh", "./clean.sh", "LOCALE=pl", "mailpit", "TZ=UTC") })
+    }
+
+    @Test fun `wrong variables, services and conditions are explained`() {
+        fun env(body: String) = invalid("project: P\nrepos: {}\nfolders: {}\nenvironments:\n  local: { start: x, $body }").single().let { it.field to it.message }
+        assertEquals("environments.local.env" to "Runner sets RUNNER_URL itself.", env("env: { RUNNER_URL: x }"))
+        assertEquals("environments.local.env" to "\"a-b\" is not a name of a variable.", env("env: { a-b: x }"))
+        assertEquals("environments.local.ready", env("ready: 'tcp://localhost'").first)
+        assertEquals("environments.local.ready_status", env("ready_status: ok").first)
+        assertEquals("environments.local.services.db" to "Unknown field \"url\".".let { it }, env("services: { db: { start: y, url: 'http://x' } }").let { it.first.substringBeforeLast(".url") to it.second })
+        assertEquals("environments.local.services.db.start", env("services: { db: { ready: 'tcp://localhost:1' } }").first)
+    }
+
+    @Test fun `coverage has its own settings`() {
+        assertEquals(CoverageConfig(), ok(base).coverage)
+        assertEquals(CoverageConfig("code", listOf("old_page"), "@page:{page}", false, listOf("doc/**/*.md"), "R\\d+"),
+            ok(base + "coverage: { tests: code, exclude: old_page, tag: '@page:{page}', elements: false, rules: [doc/**/*.md], rule_id: 'R\\d+' }").coverage)
+        fun wrong(body: String) = invalid(base + "coverage: { $body }").single().field
+        assertEquals(listOf("coverage.tests", "coverage.tag", "coverage.rule_id", "coverage.test"), listOf("tests: all", "tag: page", "rule_id: '['", "test: list").map(::wrong))
+    }
 }

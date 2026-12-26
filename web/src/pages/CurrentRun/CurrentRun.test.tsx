@@ -177,7 +177,7 @@ test('a mark is saved in runner.yaml and changes the report', async () => {
 test('a bug report leaves title and description empty', async () => {
   const report = { run: 7, facts: [{ name: 'Run', value: '7' }], failures: [{
     test: 'CartTest.pays', label: 'NEW', kind: 'NETWORK', steps: ['Open /cart', 'Click "pay" <b>'], stepsFrom: 'trace', expected: 'Paid', actual: 'Error', cause: 'Boom', details: 'at x',
-    requests: [{ method: 'POST', url: '/api/pay', status: 500, error: 'Internal Server Error', ms: 5 }], console: [], facts: [{ name: 'Browser', value: 'Chrome 159' }], attachments: ['0/0/shot.png'],
+    requests: [{ method: 'POST', url: '/api/pay', status: 500, error: 'Internal Server Error', ms: 5 }], console: ['Failed to load resource: 500', 'Oops', 'Oops'], alsoIn: ['CartTest.adds'], facts: [{ name: 'Browser', value: 'Chrome 159' }], attachments: ['0/0/shot.png'],
   }] };
   fakeApi({ ...failed, runs: [...failed.runs], results: { 7: [...failed.results[7]] } }, http.get('/api/runs/7/bug-report', ({ request }) => {
     expect(new URL(request.url).searchParams.get('test')).toBe('CartTest.pays');
@@ -187,17 +187,34 @@ test('a bug report leaves title and description empty', async () => {
   await user.click(await screen.findByRole('button', { name: 'Bug report for CartTest.pays' }));
   const text = await screen.findByRole('document', { name: 'Report' });
   expect(text).toHaveTextContent('TitleDescriptionSteps to reproduceOpen /cartClick "pay" <b>Expected resultPaidActual resultErrorErrorNetwork: POST /api/pay → 500 Internal Server Error');
-  expect(text).toHaveTextContent('POST /api/pay → 500 Internal Server Error');
+  expect(screen.getByRole('link', { name: 'Download files' })).toHaveAttribute('href', '/api/runs/7/bug-report.zip?test=CartTest.pays');
+  expect(screen.getByRole('img', { name: 'Screenshot: shot.png' })).toBeVisible();
   const copied: Record<string, Blob>[] = [];
   vi.stubGlobal('ClipboardItem', class { constructor(readonly parts: Record<string, Blob>) {} });
   vi.spyOn(navigator.clipboard, 'write').mockImplementation(async (items) => { copied.push((items[0] as unknown as { parts: Record<string, Blob> }).parts); });
-  await user.click(screen.getByRole('button', { name: 'Copy report' }));
-  expect(await screen.findByRole('button', { name: 'Copied' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Copy text' }));
+  expect(await screen.findByRole('button', { name: 'Text copied' })).toBeVisible();
   const read = (blob: Blob) => new Promise<string>((done) => { const r = new FileReader(); r.onload = () => done(String(r.result)); r.readAsText(blob); });
   const markdown = await read(copied[0]!['text/plain']!);
   vi.unstubAllGlobals();
   expect(markdown).toContain('### Title\n\n\n### Description\n\n\n### Steps to reproduce\n\n1. Open /cart');
   expect(markdown).toContain('- **Browser:** Chrome 159');
+  expect(markdown.match(/api\/pay/g)).toHaveLength(1);
+  expect(markdown).toContain('### Other tests with this failure\n\n- CartTest.adds\n\n### Browser console\n\n- Oops\n\n### Environment');
+});
+
+test('the Mac application copies the files of a bug report', async () => {
+  const failure = { test: 'A.x', label: 'NEW', kind: 'OTHER', steps: [], stepsFrom: null, expected: 'a', actual: 'b', cause: 'c', details: null, requests: [], console: [], facts: [], alsoIn: [] };
+  fakeApi(failed, http.get('/api/runs/7/bug-report', () => HttpResponse.json({ run: 7, facts: [], failures: [{ ...failure, attachments: ['0/0/shot.png', '0/1/trace.zip'] }] })));
+  const postMessage = vi.fn();
+  vi.stubGlobal('webkit', { messageHandlers: { runner: { postMessage } } });
+  const user = openApp('/runs/7');
+  await user.click((await screen.findAllByRole('button', { name: 'Bug report' }))[0]!);
+  await user.click(await screen.findByRole('button', { name: 'Copy 2 files' }));
+  expect(postMessage).toHaveBeenCalledWith({ copyFiles: ['0/0/shot.png', '0/1/trace.zip'].map((p) => new URL(`/api/runs/7/files/${p}`, location.href).href) });
+  await user.click(screen.getByRole('button', { name: 'Copy text' }));
+  expect(screen.getByRole('button', { name: 'Copy 2 files' })).toBeVisible();
+  vi.unstubAllGlobals();
 });
 
 test('failures with one cause are counted together', async () => {

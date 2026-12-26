@@ -25,7 +25,7 @@ class ListProgress {
             val parts = line.split(" › ")
             val project = parts.first().takeIf { it.startsWith("[") }
             val (file, titles) = parts.drop(if (project == null) 0 else 1).let { it.first().replace(Regex(":\\d+:\\d+$"), "") to it.drop(1) }.let { (file, titles) -> file.removePrefix(testDir) to titles }
-            project to TestResult((listOf(file) + titles).joinToString(" › "), status, seconds[key] ?: 0.0, cause = "The run ended before the report was written.".takeIf { status == TestStatus.FAILED })
+            project to TestResult((listOf(file) + titles).joinToString(" › "), status, seconds[key] ?: 0.0, cause = "The run ended before the tests could say why.".takeIf { status == TestStatus.FAILED })
         }
         val named = withProject || tests.mapNotNull { it.first }.distinct().size > 1
         val seen = mutableMapOf<String, Int>()
@@ -38,7 +38,7 @@ class ListProgress {
 
     /** The counts so far, or null when [line] says nothing about them. */
     @Synchronized fun read(line: String): TestCounts? {
-        MISSED.find(line)?.let { didNotRun = it.groupValues[1].toInt(); return null }
+        MISSED.find(line)?.let { didNotRun += it.groupValues[1].toInt(); return null }
         val start = RUNNING.find(line)
         if (start != null) total = start.groupValues[1].toInt()
         else {
@@ -54,7 +54,7 @@ class ListProgress {
 
     private companion object {
         val RUNNING = Regex("""^Running (\d+) tests? using""")
-        val MISSED = Regex("""^\s+(\d+) did not run$""")
+        val MISSED = Regex("""^\s+(\d+) (?:did not run|interrupted)$""")
         val TEST = Regex("""^\s*(✓|✘|ok|x|-)\s+\d+ (.+?)( \(retry #\d+\))?(?: \(([\d.]+)(ms|s|m)\))?$""")
     }
 }

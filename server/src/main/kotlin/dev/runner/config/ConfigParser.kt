@@ -44,9 +44,21 @@ private fun Section.project(): ProjectConfig {
     val presets = items("presets") { preset(folders, environments) }
     presets.groupBy { it.name }.filter { it.key.isNotEmpty() && it.value.size > 1 }.keys.forEach { error("presets", "Two saved runs are named \"$it\".") }
     val links = items("coverage_links") { CoverageLink(required("test"), required("page")) }
+    val env = variables("env")
+    val coverage = nested("coverage") { coverage() } ?: CoverageConfig()
     ignore("release")
     reportUnknown()
-    return ProjectConfig(project, repos, folders, environments, known, flaky, presets, links)
+    return ProjectConfig(project, repos, folders, environments, known, flaky, presets, links, env, coverage)
+}
+
+private fun Section.coverage(): CoverageConfig {
+    val tests = text("tests")
+    if (tests != null && tests !in setOf("list", "code")) error("tests", "Tests must be list or code.")
+    val tag = text("tag") ?: CoverageConfig().tag
+    if ("{page}" !in tag || !tag.startsWith("@")) error("tag", "A tag starts with @ and has {page} in it, for example \"@{page}\".")
+    val id = text("rule_id") ?: CoverageConfig().ruleId
+    if (runCatching { Regex(id) }.isFailure) error("rule_id", "This is not a regular expression.")
+    return CoverageConfig(tests, listOrText("exclude"), tag, text("elements") == null || flag("elements"), listOrText("rules"), id)
 }
 
 private fun Section.repoUrl(): String = required("url").also {
@@ -75,27 +87,27 @@ private fun Section.folder(repos: Set<String>): FolderConfig {
     val framework = if (tests) required("framework") else text("framework")
     if (!framework.isNullOrEmpty() && framework !in FRAMEWORKS) error("framework", "Framework must be one of: ${FRAMEWORKS.joinToString()}.")
     return FolderConfig(
-        repo = repo, path = path, use = use, build = text("build"), start = start, pages = text("pages"),
-        framework = framework, install = text("install"), run = if (tests) required("run") else text("run"),
+        repo = repo, path = path, use = use, build = commands("build"), start = start, pages = text("pages"),
+        framework = framework, install = commands("install"), run = if (tests) required("run") else text("run"),
         results = inside("results"), artifacts = inside("artifacts"), pageObjects = inside("page_objects"),
         testId = text("test_id"), targets = texts("targets"), traceAlways = always("trace"),
+        before = commands("before"), after = commands("after"), timeout = duration("timeout"), maxFailures = count("max_failures"), env = variables("env"),
         envFile = text("env_file"), secrets = secrets(),
     )
 }
 
-private fun Section.environment(folders: Set<String>): EnvironmentConfig {
+private fun Section.environment(folders: Set<String>, service: Boolean = false): EnvironmentConfig {
     val folder = text("folder")
     if (folder != null && folder !in folders) error("folder", "Folder \"$folder\" is not defined in folders.")
-    val start = text("start")
-    val url = address("url")
-    if (start == null && url == null) errorHere("An environment needs a start command or a url.")
-    val timeout = text("timeout")?.let { value ->
-        Duration.parseOrNull(value)?.takeIf { it.isPositive() && it.isFinite() }
-            ?: 10.minutes.also { error("timeout", "Timeout must be a time such as 90s or 10m.") }
-    }
+    val start = commands("start")
+    val url = if (service) null else address("url")
+    if (service && start == null) error("start", "\"start\" is required.")
+    val services = if (service) emptyMap() else sections("services") { environment(folders, service = true) }
+    if (!service && start == null && url == null && services.isEmpty()) errorHere("An environment needs a start command or a url.")
+    val status = text("ready_status")?.let { value -> value.toIntOrNull()?.takeIf { it in 100..599 } ?: null.also { error("ready_status", "The status must be a number such as 401.") } }
     return EnvironmentConfig(
-        folder = folder, start = start, stop = text("stop"), ready = address("ready"), timeout = timeout ?: 10.minutes,
-        url = url, confirm = flag("confirm"), envFile = text("env_file"), secrets = secrets(),
+        folder = folder, start = start, stop = commands("stop"), ready = ready(), readyStatus = status, readyText = text("ready_text"), timeout = duration("timeout") ?: 10.minutes,
+        url = url, confirm = !service && flag("confirm"), env = variables("env"), services = services, envFile = text("env_file"), secrets = secrets(),
     )
 }
 
@@ -105,7 +117,7 @@ private fun Section.preset(folders: Map<String, FolderConfig>, environments: Map
     if (tests.isNotEmpty() && folders[tests]?.use != FolderUse.TESTS) error("tests", "Folder \"$tests\" is not used as tests.")
     val environment = text("environment")
     if (environment != null && environment !in environments) error("environment", "Environment \"$environment\" is not defined in environments.")
-    val branches = pairs("branches")
+    val branches = pairs("branches").filterValues { it.isNotEmpty() }
     val target = text("target")
     branches.keys.firstOrNull { it !in folders }?.let { error("branches", "Folder \"$it\" is not defined in folders.") }
     val schedule = text("schedule")?.let { value ->
@@ -116,13 +128,35 @@ private fun Section.preset(folders: Map<String, FolderConfig>, environments: Map
     val days = texts("days").mapNotNull { day ->
         DayOfWeek.entries.firstOrNull { it.name.take(3).equals(day, ignoreCase = true) } ?: null.also { error("days", "Days are mon, tue, wed, thu, fri, sat and sun.") }
     }
-    return Preset(name, tests, environment, branches, schedule, if (days.isEmpty()) DayOfWeek.entries.toSet() else days.toSet(), target)
+    return Preset(name, tests, environment, branches, schedule, if (days.isEmpty()) DayOfWeek.entries.toSet() else days.toSet(), target, count("max_failures"))
 }
 
 private fun Section.address(field: String): String? = text(field)?.also {
     if (!it.startsWith("http://") && !it.startsWith("https://") || runCatching { java.net.URI(it).host }.getOrNull() == null) {
         error(field, "Address must start with http:// or https://.")
     }
+}
+
+/** One address, several separated by commas, or a list. */
+private fun Section.ready(): List<String> = listOrText("ready").flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }.onEach { address ->
+    val uri = runCatching { java.net.URI(address) }.getOrNull()
+    if (uri?.host == null || uri.scheme !in setOf("http", "https", "tcp") || uri.scheme == "tcp" && uri.port < 0) error("ready", "Address must start with http:// or https://, or be tcp://host:port.")
+}
+
+private fun Section.duration(field: String): Duration? = text(field)?.let { value ->
+    Duration.parseOrNull(value)?.takeIf { it.isPositive() && it.isFinite() } ?: null.also { error(field, "Timeout must be a time such as 90s or 10m.") }
+}
+
+private fun Section.count(field: String): Int? = text(field)?.let { value -> value.toIntOrNull()?.takeIf { it > 0 } ?: null.also { error(field, "\"$field\" must be a number such as 5.") } }
+
+/** One command, or a list of them that ends at the first one that fails. */
+private fun Section.commands(field: String): String? = listOrText(field).map { it.trim() }.filter { it.isNotEmpty() }.let { all ->
+    all.singleOrNull() ?: all.joinToString(" && ") { if (Regex("[|;&\n]").containsMatchIn(it)) "{ $it\n}" else it }.ifEmpty { null }
+}
+
+private fun Section.variables(field: String): Map<String, String> = pairs(field).onEach { (name, _) ->
+    if (!VARIABLE.matches(name)) error(field, "\"$name\" is not a name of a variable.")
+    else if (name.startsWith("RUNNER_") || name == "COMPOSE_PROJECT_NAME") error(field, "Runner sets $name itself.")
 }
 
 private fun Section.secrets(): List<String> = texts("secrets").onEach {
@@ -179,9 +213,17 @@ private class Section(private val node: YamlMap, private val name: String, priva
 
     fun pairs(field: String): Map<String, String> = when (val value = value(field)) {
         null -> emptyMap()
-        is YamlMap -> value.entries.entries.mapNotNull { (key, item) -> (item as? YamlScalar)?.let { key.content to it.content } }.toMap()
+        is YamlMap -> value.entries.entries.mapNotNull { (key, item) ->
+            when (item) {
+                is YamlScalar -> key.content to item.content
+                is YamlNull -> key.content to ""
+                else -> null.also { error(field, "\"${key.content}\" must be text.") }
+            }
+        }.toMap()
         else -> emptyMap<String, String>().also { error(field, "\"$field\" must be a list of names with values.") }
     }
+
+    fun listOrText(field: String): List<String> = if (entry(field)?.value is YamlList) texts(field) else listOfNotNull(text(field))
 
     fun texts(field: String): List<String> = when (val value = value(field)) {
         null -> emptyList()
@@ -203,6 +245,12 @@ private class Section(private val node: YamlMap, private val name: String, priva
             val section = Section(value, at, errors, key.location.line)
             key.content to section.read().also { section.reportUnknown() }
         }.toMap()
+    }
+
+    fun <T> nested(field: String, read: Section.() -> T): T? = when (val value = value(field)) {
+        null -> null
+        is YamlMap -> Section(value, path(field), errors, entry(field)!!.key.location.line).let { section -> section.read().also { section.reportUnknown() } }
+        else -> null.also { error(field, "\"$field\" needs settings.") }
     }
 
     fun <T> items(field: String, read: Section.() -> T): List<T> {

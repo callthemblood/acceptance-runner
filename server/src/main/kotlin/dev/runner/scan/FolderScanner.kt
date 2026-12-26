@@ -94,7 +94,7 @@ private class Scan(private val root: Path, private val repo: String, files: List
             FolderConfig(repo, folder, FolderUse.APP),
         )
         return when {
-            names[folder].orEmpty().any(PLAYWRIGHT::matches) -> tests(folder, "Playwright", "Has a Playwright configuration", install(folder), "npx playwright test", null)
+            names[folder].orEmpty().any(PLAYWRIGHT::matches) -> tests(folder, "Playwright", "Has a Playwright configuration", install(folder) + buildScript(folder)?.let { " && $it" }.orEmpty(), "npx playwright test", null)
             gradle != null && APPIUM.containsMatchIn(read(folder, gradle)) ->
                 tests(folder, "Appium", "$gradle uses Appium", null, "${tool(folder, "gradlew", "./gradlew")} test --tests {filter}", "build/test-results/**/*.xml")
             has(folder, "pom.xml") && APPIUM.containsMatchIn(read(folder, "pom.xml")) ->
@@ -131,8 +131,18 @@ private class Scan(private val root: Path, private val repo: String, files: List
         return if (at == 0) command else "cd ${"../".repeat(at).trimEnd('/')} && $command"
     }
 
+    /** A script beside the tests that builds the application they start. */
+    private fun buildScript(folder: String): String? {
+        val config = playwrightConfig(folder)
+        if ("webServer" !in config || !has(folder, "package.json")) return null
+        val name = Regex("\"((?:build[:-](?:app|web|site)|(?:app|web|site)[:-]build))\"\\s*:").find(read(folder, "package.json"))?.groupValues?.get(1) ?: return null
+        // The configuration may already call it.
+        return "npm run $name".takeIf { name !in config }
+    }
+
     /** What an application needs before the tests can start it: its packages, and a build unless a development server is used. */
     private fun prepare(folder: String, webServer: String): String? {
+        if (has(folder, "pubspec.yaml")) return "flutter build web".takeIf { "build/web" in webServer && names.keys.none { f -> names.getValue(f).any(PLAYWRIGHT::matches) && buildScript(f) != null } }
         if (!has(folder, "package.json")) return null
         val scripts = Regex(""""scripts"\s*:\s*\{([^}]*)}""").find(read(folder, "package.json"))?.groupValues?.get(1).orEmpty()
         val build = "\"build\"" in scripts && !Regex("\\bdev\\b|webpack serve|ng serve").containsMatchIn(webServer)

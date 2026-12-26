@@ -10,10 +10,11 @@ test('several repositories: each one has its own branch', async () => {
   const sent = fakeApi();
   const user = openApp();
   await pick(user, 'Branch of crm-web', 'fix/filters');
+  await pick(user, 'When tests fail', 'Stop after 5 failures');
   await user.click(screen.getByRole('button', { name: 'Start run' }));
   await waitFor(() => expect(started(sent)).toEqual([{
     projectId: 1, refs: { api: 'develop', web: 'fix/filters', e2e: 'main' }, testsFolder: 'e2e',
-    environment: 'local', selection: { type: 'all' }, target: null, confirmed: false,
+    environment: 'local', selection: { type: 'all' }, target: null, maxFailures: 5, confirmed: false,
   }]));
 });
 

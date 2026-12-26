@@ -42,3 +42,23 @@ test('the tests of a page can be run', async () => {
   await user.click(screen.getByRole('button', { name: 'Start run' }));
   await waitFor(() => expect(sent[0]?.body).toMatchObject({ selection: { type: 'names', names: ['A.pays', 'A.opens'] } }));
 });
+
+test('tags, pages without elements and rules', async () => {
+  const c = {
+    ...state.coverage, source: 'list', otherTags: ['@smoke'], unknownRules: { 'CRT-9': ['A.opens'] },
+    pages: [{ folder: 'app', path: 'cart', name: 'cart', elements: [], tests: [{ name: 'A.pays', via: 'tag @cart' }], tag: '@cart' }, { folder: 'app', path: 'old_page', name: 'old page', elements: [], tests: [], tag: '@old_page' }],
+    rules: [{ id: 'CRT-1', text: 'Keeps items', file: 'doc/cart.md', tests: ['A.pays'] }, { id: 'ORD-2', text: 'Sends mail', file: 'doc/orders.md', tests: [] }],
+  };
+  fakeApi({}, http.get('/api/projects/1/coverage', () => HttpResponse.json({ ...state, coverage: c })));
+  const user = openApp('/coverage');
+  expect(await screen.findByRole('row', { name: 'old_page No testsLooked for @old_page' })).toBeVisible();
+  expect(screen.queryByText('Elements in tests')).toBeNull();
+  expect(screen.getByText('As Playwright lists them')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'cart' }));
+  expect(screen.getByText('tag @cart')).toBeVisible();
+  expect(screen.getByRole('row', { name: /ORD-2 Sends mail/ })).toBeVisible();
+  expect(screen.queryByRole('row', { name: /CRT-1/ })).toBeNull();
+  await user.selectOptions(screen.getByLabelText('Show'), 'With tests (1)');
+  expect(screen.getByRole('row', { name: /CRT-1 Keeps items/ })).toBeVisible();
+  expect(screen.getByText('CRT-9')).toBeVisible();
+});

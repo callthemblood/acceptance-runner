@@ -38,6 +38,7 @@ fun shareReport(project: String, run: Run, results: List<LabeledResult>, stats: 
             for (f in bugs.failures) {
                 append("<article><h3>${esc(f.test)}</h3><p class=bad>${esc(f.cause)}</p>")
                 if (f.steps.isNotEmpty()) append("<ol>${f.steps.joinToString("") { "<li>${esc(it)}" }}</ol>")
+                if (f.alsoIn.isNotEmpty()) append("<p><b>Also fails:</b> ${f.alsoIn.joinToString(", ", transform = ::esc)}</p>")
                 append("<p><b>Expected:</b> ${esc(f.expected)}<br><b>Actual:</b> ${esc(f.actual)}</p>")
                 if (f.requests.isNotEmpty()) append("<p>${f.requests.take(5).joinToString("<br>") { "<code>${esc("${it.method} ${it.url} → ${listOfNotNull(it.status, it.error).joinToString(" ")}")}</code>" }}</p>")
                 f.attachments.map(::picture).filter { it.isNotEmpty() }.take(2).forEach(::append)

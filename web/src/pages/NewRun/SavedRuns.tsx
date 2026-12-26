@@ -40,14 +40,14 @@ export function SavedRuns({ project, config, starter }: { project: number; confi
 }
 
 /** Keeps what is chosen on the page under a name, with a time if it should start by itself. */
-export function SaveRun({ setup, taken, scheduled, onClose }: { setup: { tests: string; environment: string | null; branches: Record<string, string>; target: string | null }; taken: string[]; scheduled: boolean; onClose: () => void }) {
+export function SaveRun({ setup, taken, scheduled, onClose }: { setup: { tests: string; environment: string | null; branches: Record<string, string>; target: string | null; maxFailures: number | null }; taken: string[]; scheduled: boolean; onClose: () => void }) {
   const edit = useConfigEdit();
   const [name, setName] = useState('');
   const [at, setAt] = useState('');
   const [days, setDays] = useState<string[]>(DAYS);
   const used = taken.includes(name.trim());
   const save = () => edit.mutate((text) => append(text, 'presets', {
-    name: name.trim(), tests: setup.tests, ...(setup.environment ? { environment: setup.environment } : {}), branches: setup.branches, ...(setup.target ? { target: setup.target } : {}),
+    name: name.trim(), tests: setup.tests, ...(setup.environment ? { environment: setup.environment } : {}), branches: setup.branches, ...(setup.target ? { target: setup.target } : {}), ...(setup.maxFailures ? { max_failures: setup.maxFailures } : {}),
     ...(at ? { schedule: at, ...(days.length < 7 ? { days } : {}) } : {}),
   }), { onSuccess: onClose });
   return (

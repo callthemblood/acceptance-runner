@@ -57,6 +57,7 @@ export const api = {
   /** Runs again on the same commits: only failures, only these tests, or everything. */
   repeat: (id: number, what: { failed?: boolean; names?: string[]; times?: number }, confirmed: boolean) => request<Run>('POST', `/runs/${id}/repeat`, { ...what, confirmed }),
   changes: (id: number) => request<Changes>('GET', `/runs/${id}/changes`),
+  attachmentsUrl: (id: number, test?: string) => `/api/runs/${id}/bug-report.zip${query({ test })}`,
   reportUrl: (id: number) => `/api/runs/${id}/report.html`,
   targets: (project: number, tests: string, branch: string) => request<Targets>('GET', `/projects/${project}/targets${query({ tests, branch })}`),
   check: (project: number) => request<Check[]>('GET', `/projects/${project}/check`),

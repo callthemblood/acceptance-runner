@@ -33,6 +33,8 @@ fun List<StageState>.ended() = map { if (it.status == StageStatus.WAITING || it.
     val origin: String? = null,
     /** What to test on: a device for Appium, a project of the Playwright configuration, or a name that the tests know. */
     val target: String? = null,
+    /** End the tests after this many failures. */
+    val maxFailures: Int? = null,
 )
 
 data class LabeledResult(val result: TestResult, val label: FailureLabel?, val kind: FailureKind? = null)
@@ -54,6 +56,7 @@ data class Run(
     val expectedTests: Int? = null,
     val origin: String? = null,
     val target: String? = null,
+    val maxFailures: Int? = null,
 ) {
     /** How often each chosen test runs. More than once means a check of its stability. */
     val times get() = (selection as? Selection.Names)?.times ?: 1

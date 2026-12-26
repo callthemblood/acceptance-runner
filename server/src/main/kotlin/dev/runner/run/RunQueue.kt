@@ -62,18 +62,18 @@ class RunQueue(private val store: RunStore, private val projects: ProjectStore, 
         val run = store.get(id) ?: throw NotFound("Run")
         return submit(RunRequest(
             run.projectId, run.refs.associate { it.folder to it.branch }, run.testsFolder, run.environment, if (names == null) run.selection else Selection.Names(names, times),
-            confirmed, commits = run.refs.mapNotNull { ref -> ref.sha?.let { ref.folder to it } }.toMap(), origin = if (times > 1) "Stability check from run $id" else "Repeat of run $id", target = run.target,
+            confirmed, commits = run.refs.mapNotNull { ref -> ref.sha?.let { ref.folder to it } }.toMap(), origin = if (times > 1) "Stability check from run $id" else "Repeat of run $id", target = run.target, maxFailures = run.maxFailures.takeIf { names == null },
         ))
     }
     fun repeatFailed(id: Long, confirmed: Boolean): Run =
         repeat(id, store.results(id).filter { it.result.status == TestStatus.FAILED }.map { it.result.name }.ifEmpty { throw InvalidRequest("Run $id has no failed tests.") }, confirmed)
 
     fun submitPreset(projectId: Long, preset: Preset, confirmed: Boolean): Run =
-        submit(RunRequest(projectId, preset.branches, preset.tests, preset.environment, confirmed = confirmed, origin = preset.name, target = preset.target))
+        submit(RunRequest(projectId, preset.branches, preset.tests, preset.environment, confirmed = confirmed, origin = preset.name, target = preset.target, maxFailures = preset.maxFailures))
 
     /** Leaves a trace in History of a scheduled run that could not start. */
     fun refused(projectId: Long, preset: Preset, reason: String): Run {
-        val wanted = RunRequest(projectId, preset.branches, preset.tests, preset.environment, confirmed = true, origin = preset.name, target = preset.target)
+        val wanted = RunRequest(projectId, preset.branches, preset.tests, preset.environment, confirmed = true, origin = preset.name, target = preset.target, maxFailures = preset.maxFailures)
         // With all its branches, so that Repeat starts what the schedule would have.
         val checked = try { projects.get(projectId)?.let { check(wanted, ConfigFile(Path.of(it.configPath)).read().valid()) } } catch (_: IOException) { null } catch (_: InvalidConfig) { null } catch (_: InvalidRequest) { null }
         val run = store.create(checked ?: wanted)

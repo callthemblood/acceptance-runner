@@ -91,11 +91,12 @@ function Details({ run }: { run: Run }) {
         </div>
       )}
       {active && progress && <Live progress={progress} />}
+      {active && progress && progress.passed === 0 && progress.failed >= 5 && <p role="status" className="known">Every test so far has failed. The log below says why each one did. You can stop the run: what is known already stays.</p>}
       {!active && tab === 'overview' && (
         <div className="report-groups">
           <ConfigTiles run={run} stats={stats} />
           {run.counts && <ResultTiles run={run} counts={run.counts} stats={stats} />}
-          {run.status === 'ERROR' && !run.counts && <LastLines run={run} onLog={() => setTab('log')} />}
+          {run.status !== 'PASSED' && !run.counts && <LastLines run={run} onLog={() => setTab('log')} />}
           {run.times > 1 && results && results.length > 0 && <Rounds run={run} results={results} />}
           {results && <Failures run={run} results={results} />}
           {(run.counts?.new ?? 0) > 0 && run.times === 1 && <Changes run={run} />}
@@ -110,7 +111,7 @@ function Details({ run }: { run: Run }) {
       {stopping && (
         <Dialog title={`Stop run ${run.id}?`} onClose={() => setStopping(false)}
           actions={<button type="button" className="danger" onClick={() => { setStopping(false); stop.mutate(); }}>Stop run</button>}>
-          <p>Tests that have not finished will have no result. Runner also stops the application it started.</p>
+          <p>Tests that have not finished will have no result. The results so far stay, with their errors. Runner also stops the application it started.</p>
         </Dialog>
       )}
     </>

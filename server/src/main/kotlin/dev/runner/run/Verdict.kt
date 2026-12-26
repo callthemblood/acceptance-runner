@@ -23,10 +23,13 @@ data class Verdict(val status: RunStatus, val reason: String?) {
             }
         }
 
-        /** [expected]: how many tests there should have been, when fewer have a result. [note]: something to know that does not change the verdict. */
-        fun of(code: Int, results: List<LabeledResult>, expected: Int?, note: String? = null): Verdict {
+        /** [expected]: how many tests there should have been, when fewer have a result. [limit]: the tests were ended after this many failures. [error]: the line of the log that says why the command failed. [note]: something to know that does not change the verdict. */
+        fun of(code: Int, results: List<LabeledResult>, expected: Int?, note: String? = null, limit: Int? = null, error: String? = null): Verdict {
             val new = results.count { it.label == FailureLabel.NEW }
-            val missing = expected?.let { "Only ${results.size} of $it tests ran." }
+            val missing = when {
+                limit != null -> "Stopped after ${if (limit == 1) "the first failure" else "$limit failures"}" + (expected?.let { ", ${results.size} of $it tests ran." } ?: ".")
+                else -> expected?.let { "Only ${results.size} of $it tests ran." }
+            }
             return when {
                 new > 0 -> Verdict(RunStatus.FAILED, listOfNotNull(if (new == 1) "1 new failure." else "$new new failures.", missing ?: note).joinToString(" "))
                 results.isEmpty() && code == 0 -> Verdict(RunStatus.FAILED, NONE)
@@ -34,7 +37,7 @@ data class Verdict(val status: RunStatus, val reason: String?) {
                 code > 128 -> Verdict(RunStatus.ERROR, missing ?: "The test command was ended from outside (code $code), so some tests may not have run.")
                 missing != null -> Verdict(RunStatus.ERROR, missing)
                 results.any { it.result.status == TestStatus.FAILED } -> Verdict(RunStatus.PASSED, note)
-                code != 0 -> Verdict(RunStatus.ERROR, "The test command ended with code $code, but no test failed.")
+                code != 0 -> Verdict(RunStatus.ERROR, "The test command ended with code $code, but no test failed." + error?.let { " $it" }.orEmpty())
                 results.none { it.result.status == TestStatus.PASSED } -> Verdict(RunStatus.FAILED, NONE)
                 else -> Verdict(RunStatus.PASSED, null)
             }
@@ -42,6 +45,10 @@ data class Verdict(val status: RunStatus, val reason: String?) {
         private const val NONE = "No tests were executed."
     }
 }
+
+/** The limit of failures, when it ended the tests. Playwright says how many it left out; the others are ended by Runner. */
+fun Run.reachedLimit(results: List<LabeledResult>, framework: String?): Int? =
+    maxFailures?.takeIf { max -> results.count { it.result.status == TestStatus.FAILED } >= max && (expectedTests != null || framework != "playwright") }
 
 /**
  * With other test code nobody knows how many tests there should be. When the command also failed, a drop is worth a look,

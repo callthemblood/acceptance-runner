@@ -535,4 +535,107 @@ environments:
         assertEquals(listOf("Run", "Commit of e2e", "Commit of web"), report.facts.map { it.name })
         assertEquals(1, BugReport.of(store, run, null, null).failures.size)
     }
+
+    @Test fun `the rounds of one test are one bug`() {
+        e2e.tests(failed("CartTest.pays"), "exit 1")
+        val run = execute(config(run = "sh run.sh {filter}"), create(selection = Selection.Names(listOf("CartTest.pays"), times = 3)))
+        val failure = BugReport.of(store, run, config(), null).failures.single()
+        assertEquals("CartTest.pays" to "The test passes: pays", failure.test to failure.expected)
+        assertEquals("Failed 3 of 3 times on the same commits", failure.facts.single { it.name == "Stability check" }.value)
+        assertEquals(emptyList(), failure.alsoIn)
+    }
+
+    @Test fun `tests that fail on the same request are one bug, other failures are not`() {
+        fun evidence(test: String, id: Int) = "echo '{\"test\":\"$test\",\"evidence\":{\"failedRequests\":[{\"method\":\"POST\",\"url\":\"http://x/api/carts/$id?t=$id\",\"status\":500}]}}' > \"\$RUNNER_EVIDENCE_DIR/$id.json\""
+        e2e.tests(failed("CartTest.adds") + failed("CartTest.pays") + failed("LoginTest.opens") + failed("LoginTest.closes"), evidence("CartTest.adds", 1) + "; " + evidence("CartTest.pays", 2))
+        val failures = BugReport.of(store, execute(config()), config(), null).failures
+        assertEquals(listOf("CartTest.adds", "LoginTest.opens", "LoginTest.closes"), failures.map { it.test })
+        assertEquals(listOf("CartTest.pays"), failures.first().alsoIn)
+    }
+
+    @Test fun `variables come from the file, the computer and Runner`() {
+        e2e.tests(case("A.x"), "env > $out/env")
+        temp.resolve("e2e.env").writeText("BASE=http://own\n")
+        val run = execute(config(e2e = ", env_file: e2e.env, env: { API: '${'$'}{BASE}/api', BASE: http://file, TOKEN_COPY: '${'$'}{API_TOKEN}', LANGUAGE: '${'$'}{SHARED}-PL', WHERE: '${'$'}{RUNNER_DIR_WEB}/x', PATH: '/extra:${'$'}{PATH}' }", rest = "env: { SHARED: pl, ONLY: project }"))
+        assertEquals(RunStatus.PASSED, run.status, run.reason)
+        val env = out.resolve("env").readLines().associate { it.substringBefore('=') to it.substringAfter('=') }
+        assertEquals(listOf("http://own/api", "http://own", "tok-12345", "pl-PL", "project"), listOf("API", "BASE", "TOKEN_COPY", "LANGUAGE", "ONLY").map(env::get))
+        assertTrue(env.getValue("WHERE").endsWith("/x") && ":/extra:" in env.getValue("PATH"))
+        assertEquals("X in env uses NOPE, which has no value.", execute(config(e2e = ", env: { X: '${'$'}{NOPE}' }")).reason)
+    }
+
+    @Test fun `before and after stand around the tests, also when they fail or take too long`() {
+        e2e.tests(failed("A.x"), "echo tests >> $out/order; exit 1")
+        val around = ", before: 'echo before >> $out/order', after: 'echo after >> $out/order; exit 3'"
+        val run = execute(config(e2e = around))
+        assertEquals(listOf("before", "tests", "after"), out.resolve("order").readLines())
+        assertEquals("1 new failure.", run.reason); assertContains(log(run, "tests"), "The after command ended with code 3.")
+
+        e2e.tests(case("A.x"), "sleep 30")
+        val slow = execute(config(e2e = "$around, timeout: 2s"))
+        assertEquals(RunStatus.ERROR to "The tests did not finish within 2s, so Runner ended them.", slow.status to slow.reason)
+        assertEquals(listOf("A.x"), store.results(slow.id).map { it.result.name })
+        assertEquals("after", out.resolve("order").readLines().last())
+    }
+
+    @Test fun `services start first and stop last`() {
+        e2e.tests(case("A.x"), "echo tests >> $out/order")
+        val run = execute(config(rest = """
+environments:
+  local:
+    folder: web
+    env: { NAME: shop }
+    start: echo "app ${'$'}NAME" >> $out/order
+    stop: echo stop app >> $out/order
+    services:
+      db: { start: "echo ready; echo db ${'$'}NAME >> $out/order; sleep 60", ready_text: ready, stop: echo stop db >> $out/order }
+"""), create(environment = "local"))
+        assertEquals(RunStatus.PASSED, run.status, run.reason)
+        assertEquals(listOf("db shop", "app shop", "tests", "stop app", "stop db"), out.resolve("order").readLines())
+        assertContains(log(run, "application"), "[db] ready")
+    }
+
+    @Test fun `a web server that does not start is explained`() {
+        e2e.tests(null, "echo 'Error: Timed out waiting 60000ms from config.webServer.'; exit 1")
+        assertEquals("The web server that the tests start did not answer: Timed out waiting 60000ms from config.webServer. If the application needs a build first, add it to the install command.", execute(config()).reason)
+    }
+
+    private fun playwright(e2e: String = "", run: String = "sh run.sh") = parse(configText(config = "results: results/*.xml", run = run, e2e = e2e).replace("selenium", "playwright"))
+
+    @Test fun `a stopped run says why its tests failed`() {
+        e2e.commit("run.sh" to """
+            printf '%s\n' '{"id":"1","project":"phone","name":"a.spec.ts › pays","status":"FAILED","seconds":2.5,"error":"Error: Boom\n\n    at a.spec.ts:3:1","attachments":[]}' '{"id":"2","project":"phone","name":"a.spec.ts › opens","status":"PASSED","seconds":1}' '{"id":"3","na' >> "${'$'}RUNNER_RESULTS_FILE"
+            touch $out/ready; sleep 60
+        """.trimIndent())
+        val run = create()
+        val result = runBlocking {
+            val job = launch(Dispatchers.IO) { executor().execute(run, playwright(), temp) { events += it } }
+            while (!out.resolve("ready").exists()) delay(20)
+            job.cancelAndJoin(); store.get(run.id)!!
+        }
+        assertEquals(RunStatus.STOPPED, result.status)
+        val results = store.results(run.id).map { it.result }
+        assertEquals(listOf("a.spec.ts › pays" to "Error: Boom", "a.spec.ts › opens" to null), results.map { it.name to it.cause })
+        assertContains(results.first().details!!, "a.spec.ts:3:1")
+        assertFalse(home.resolve("runs/${run.id}/report/results.jsonl").exists())
+    }
+
+    private fun limited(max: Int) = store.create(RunRequest(1, mapOf("web" to "main", "e2e" to "main"), "e2e", maxFailures = max))
+
+    @Test fun `the tests end after the chosen number of failures`() {
+        e2e.commit("run.sh" to "mkdir -p results; cat one.txt > results/1.xml; cat two.txt > results/2.xml; sleep 60; touch $out/late",
+            "one.txt" to "<testsuite>${failed("A.x")}</testsuite>", "two.txt" to "<testsuite>${failed("B.x")}${case("B.y")}</testsuite>")
+        val run = execute(config(), limited(2))
+        assertEquals(RunStatus.FAILED to "2 new failures. Stopped after 2 failures.", run.status to run.reason)
+        assertFalse(out.resolve("late").exists())
+        assertEquals(null, store.lastComplete(create()))
+        // Marks do not make such a run green.
+        assertEquals(RunStatus.ERROR to "Stopped after 2 failures.", relabel(store, run, config(rest = "flaky_tests: [{ test: A.x }, { test: B.x }]")).let { it.status to it.reason })
+    }
+
+    @Test fun `the reason has the line that says what went wrong`() {
+        assertEquals("The install command of e2e ended with code 2. e: Main.kt:3 Unresolved reference", execute(config(e2e = ", install: 'echo building; echo \"e: Main.kt:3 Unresolved reference\"; exit 2'")).reason)
+        e2e.tests(null, "echo 'SyntaxError: Unexpected token'; exit 1")
+        assertEquals("The test command ended with code 1, but no test failed. SyntaxError: Unexpected token", execute(config()).reason)
+    }
 }

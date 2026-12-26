@@ -45,6 +45,8 @@ function Form({ config }: { config: ProjectConfig }) {
   const [what, setWhat] = useState(page !== null ? 'page' : picked.length > 0 ? 'picked' : 'all');
   const [saving, setSaving] = useState(false);
   const [target, setTarget] = useState('');
+  const limitOf = (folder: string) => String(config.folders[folder]?.max_failures ?? '');
+  const [limit, setLimit] = useState(limitOf(tests));
 
   const used = folders.filter(([key, f]) => f.use === 'app' || key === tests);
   const repos = [...new Set(used.map(([, f]) => f.repo))];
@@ -73,7 +75,7 @@ function Form({ config }: { config: ProjectConfig }) {
       const results = await api.results(canRepeat.id);
       selection = { type: 'names', names: results.filter((r) => r.status === 'FAILED').map((r) => r.name) };
     }
-    return api.startRun({ projectId: project.id, refs: refs(), testsFolder: tests, environment: environment || null, selection, target: target || null, confirmed });
+    return api.startRun({ projectId: project.id, refs: refs(), testsFolder: tests, environment: environment || null, selection, target: target || null, maxFailures: Number(limit) || null, confirmed });
   };
   const testsBranchNow = shared && testsBranch !== null ? testsBranch : branchOf(testsRepo);
   // The branches are read first, so that a new branch is known by then.
@@ -102,7 +104,7 @@ function Form({ config }: { config: ProjectConfig }) {
           <Table label="Folders in this run" head={['Folder', 'Used as', 'Repository']}>
             {used.map(([key, f]) => <tr key={key}><th scope="row" className="mono">{f.path}</th><td>{f.use === 'tests' ? 'Tests' : 'Application'}</td><td>{f.repo}</td></tr>)}
           </Table>
-          {testFolders.length > 1 && <Select label="Tests folder" value={tests} options={testFolders} onChange={(t) => { setTests(t); setTestsBranch(null); setTarget(''); setWhat('all'); }} />}
+          {testFolders.length > 1 && <Select label="Tests folder" value={tests} options={testFolders} onChange={(t) => { setTests(t); setTestsBranch(null); setTarget(''); setLimit(limitOf(t)); setWhat('all'); }} />}
           {shared && (
             <label className="check">
               <input type="checkbox" checked={testsBranch !== null} onChange={(e) => setTestsBranch(e.target.checked ? branchOf(testsRepo) : null)} />
@@ -128,6 +130,9 @@ function Form({ config }: { config: ProjectConfig }) {
           ]} />
         )}
         {targets?.kind === 'device' && targets.options.length === 0 && <p className="known">No phone, emulator or simulator was found. <Link to="/configuration/check">Check the setup</Link></p>}
+        <Select label="When tests fail" value={limit} onChange={setLimit} options={[
+          { value: '', label: 'Run all tests' }, ...[...new Set(['1', '5', '10', ...(limitOf(tests) ? [limitOf(tests)] : [])])].sort((a, b) => Number(a) - Number(b)).map((n) => ({ value: n, label: n === '1' ? 'Stop after the first failure' : `Stop after ${n} failures` })),
+        ]} />
         <button type="button" disabled={starter.pending || (what === 'page' && ofPage.length === 0)} onClick={() => starter.start(send, needsYes ? environment : undefined)}>Start run</button>
         <button type="button" className="secondary" onClick={() => setSaving(true)}>Save this run…</button>
         {starter.notice}
@@ -135,7 +140,7 @@ function Form({ config }: { config: ProjectConfig }) {
       </aside>
     </div>
     <SavedRuns project={project.id} config={config} starter={starter} />
-    {saving && <SaveRun setup={{ tests, environment: environment || null, branches: refs(), target: target || null }} taken={config.presets.map((p) => p.name)} scheduled={!needsYes} onClose={() => setSaving(false)} />}
+    {saving && <SaveRun setup={{ tests, environment: environment || null, branches: refs(), target: target || null, maxFailures: Number(limit) || null }} taken={config.presets.map((p) => p.name)} scheduled={!needsYes} onClose={() => setSaving(false)} />}
     {starter.dialog}
     </>
   );

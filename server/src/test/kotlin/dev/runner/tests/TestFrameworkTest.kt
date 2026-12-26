@@ -49,20 +49,20 @@ class TestFrameworkTest {
 
     @Test fun `playwright adds its report`() {
         val command = build("playwright", "npx playwright test", Selection.All)
-        assertEquals("npx playwright test --reporter=list,junit", command.command)
-        assertEquals(mapOf("PLAYWRIGHT_JUNIT_OUTPUT_FILE" to "/reports/junit.xml"), command.env)
+        assertEquals("npx playwright test --reporter=list,junit,'/reports/runner-reporter.cjs'", command.command)
+        assertEquals(mapOf("PLAYWRIGHT_JUNIT_OUTPUT_FILE" to "/reports/junit.xml", "RUNNER_RESULTS_FILE" to "/reports/results.jsonl"), command.env)
         assertEquals("/reports/junit.xml", command.resultsGlob)
     }
 
     @Test fun `npm scripts need two dashes`() {
-        assertEquals("npm test -- --reporter=list,junit", playwright(Selection.All, "npm test"))
-        assertEquals("npm run e2e -- --project=phone --reporter=list,junit", playwright(Selection.All, "npm run e2e -- --project=phone"))
-        assertEquals("pnpm test --reporter=list,junit", playwright(Selection.All, "pnpm test"))
+        assertEquals("npm test -- --reporter=list,junit,'/reports/runner-reporter.cjs'", playwright(Selection.All, "npm test"))
+        assertEquals("npm run e2e -- --project=phone --reporter=list,junit,'/reports/runner-reporter.cjs'", playwright(Selection.All, "npm run e2e -- --project=phone"))
+        assertEquals("pnpm test --reporter=list,junit,'/reports/runner-reporter.cjs'", playwright(Selection.All, "pnpm test"))
     }
 
     @Test fun `playwright filters by title`() {
-        assertEquals("npx playwright test --reporter=list,junit --grep '(^| )(a\\.spec\\.ts Cart adds \\(1\\))(?= @|$)'", playwright(names("a.spec.ts › Cart › adds (1)")))
-        assertEquals("npx playwright test --reporter=list,junit --grep '(^| )(phone a\\.spec\\.ts Cart opens|b\\.spec\\.ts total)(?= @|$)'", playwright(names("[phone] › a.spec.ts › Cart › opens", "b.spec.ts › total")))
+        assertEquals("npx playwright test --reporter=list,junit,'/reports/runner-reporter.cjs' --grep '(^| )(a\\.spec\\.ts Cart adds \\(1\\))(?= @|$)'", playwright(names("a.spec.ts › Cart › adds (1)")))
+        assertEquals("npx playwright test --reporter=list,junit,'/reports/runner-reporter.cjs' --grep '(^| )(phone a\\.spec\\.ts Cart opens|b\\.spec\\.ts total)(?= @|$)'", playwright(names("[phone] › a.spec.ts › Cart › opens", "b.spec.ts › total")))
     }
 
     @Test fun `quotes around the filter do not reach the build tool`() {

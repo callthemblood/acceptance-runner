@@ -75,19 +75,26 @@ folders:
     repo: tests
     path: /
     use: tests
-    framework: selenium            # or playwright
+    framework: selenium            # or playwright, or appium
     run: ./gradlew test --tests {filter}
     results: build/test-results/**/*.xml
     artifacts: build/screenshots
     env_file: ~/shop-tests.env     # settings on this computer
     secrets: [SHOP_PASSWORD]       # hidden in logs
+    env: { API_URL: "${RUNNER_URL}/api", TZ: Europe/Warsaw }
+    before: ./seed.sh              # after the application is ready
+    after: ./clean.sh              # always, also after a failure
+    timeout: 30m                   # end the tests after this time
+    max_failures: 5                # what New run suggests
 environments:
   local:
     folder: app
     start: docker compose up -d --build
     stop: docker compose down -v
-    ready: http://localhost:8080
+    ready: [http://localhost:8080, tcp://localhost:5432]
     timeout: 10m
+    services:                      # start before this, stop after it
+      mail: { folder: app, start: npx maildev, ready: http://localhost:1080 }
   staging:
     url: https://staging.example.com
     confirm: true                  # ask before every run
@@ -97,6 +104,13 @@ flaky_tests:                       # neither do these
   - { test: demo.CartTest.counts_the_total, note: DEMO-14 }
 presets:                           # saved runs
   - { name: Nightly, tests: tests, environment: local, branches: { app: main }, schedule: "02:00", days: [mon, tue, wed, thu, fri] }
+coverage:                          # all of it is optional
+  tests: list                      # ask Playwright for its tests, or "code" to read them
+  tag: "@{page}"                   # the tag of a page's tests
+  exclude: [old_page]           # pages that need no tests
+  elements: false                  # do not look for data-testid
+  rules: doc/**/*.md               # documents that define rules such as CRT-1
+  rule_id: "[A-Z]{2,6}-\\d+"
 coverage_links:                    # for tests whose page cannot be read from the code
   - { test: demo.ApiTest.is_up, page: /status }
 ```
@@ -109,15 +123,34 @@ coverage_links:                    # for tests whose page cannot be read from th
 - `results` is where the JUnit XML files appear. Playwright does not need it either.
 - `artifacts` is a folder or pattern with screenshots. A file belongs to the test whose method name is in its path.
 
+**Commands.** `build`, `install`, `before`, `after`, `start` and `stop` take one command or a list. A list ends at the first command that fails:
+
+```yaml
+install:
+  - npm ci
+  - npx playwright install chromium
+  - npm run build:app
+```
+
+**Variables.** `env` can stand at the top of the file for all commands, on a folder, on an environment and on a service. Later ones in this order win. `${NAME}` takes the value of another variable, for example `PATH: "${HOME}/flutter/bin:${PATH}"` or `JAVA_HOME: /opt/jdk-21`. An `env_file` wins over `env`, because it belongs to this computer. Variables of the environment also reach the tests. Passwords belong in `env_file`.
+
+**When an application is ready.** All addresses in `ready` must answer with success. `ready_status: 401` waits for another status, and `tcp://host:port` only for an open port. `ready_text: Listening on` waits for a text in the output of `start`. Without any of these, Runner waits until `start` ends, as `docker compose up -d` does.
+
+**Services** are commands that keep running beside the application: a second server, a mock, a mail box. They start one after another, each with its own `start`, `stop`, `folder`, `ready`, `timeout` and `env`.
+
 **Marks.** The Tests page lists every test with its last runs. Mark one as flaky or as a known failure there or in a report, or choose several and run only those. With `cause`, a known failure counts only while its error starts with that text. Another error is New.
 
 **Runs that did not finish** are never green. When fewer tests ran than expected, the report says how many. Runner compares with the last run of the same test code, or with what Playwright says. After a change of the test code a drop is only mentioned, because tests may have been removed.
+
+**Stopping early.** In New run choose to stop after 1, 5 or 10 failures, when a red run is not worth waiting for. `max_failures` on the tests folder sets another suggestion, and on a saved run its own limit. Playwright stops by itself. For Selenium and Appium, Runner ends the tests when that many failures are in the report files, which appear class by class. Such a run is never green and is not compared with complete ones.
+
+**Stopped runs keep their failures.** For Playwright, Runner adds a small reporter of its own that writes the reason of each failure into the log and the report as soon as a test ends. Playwright itself tells the reasons only at the very end.
 
 **Saved runs** start with one click from New run, or by themselves at `schedule`, in the time of this computer. Runner has to be open. A start missed by up to 12 hours is made up for. Environments with `confirm: true` cannot be scheduled.
 
 **What commands get**
 
-- They run in their folder, with your own environment variables and those from `env_file`. The file is also copied to the folder as `.env` when there is none.
+- They run in their folder, with your own environment variables, `env` and `env_file`. The file is also copied to the folder as `.env` when there is none.
 - `RUNNER_DIR_APP`, `RUNNER_DIR_TESTS` and so on hold the path of each folder. Repositories lie next to each other, so `../app` works too.
 - `RUNNER_URL` is the `url` of the environment.
 
@@ -157,13 +190,18 @@ Values typed into fields that are named like a password, token or card are hidde
 
 ## Coverage
 
-Runner reads the code of the application and of the tests. It runs nothing.
+The application is not started. Runner reads its code, and asks Playwright which tests there are.
+
+- **Where tests come from.** For Playwright, Runner installs the packages of the lock file without their scripts and calls `npx playwright test --list --reporter=json`, which needs neither the application nor a browser. It loads the test code, so the commands of the project must be approved. When that does not work, the page says why, and the code is read instead. Selenium and Appium tests are always read from the code. Set `coverage.tests` to `code` to do that for Playwright too.
+- **Own names for `test`.** Wrappers such as `export const scenario = test.extend(…)` and `export const feature = test.describe` are recognized, also when one wraps another.
+- **Tags** tie a test to its pages: `@check_out` belongs to the page `check_out`. `{page}` in `coverage.tag` is the folder name of a page or the last fixed part of its address, `home` for `/`. Capitals do not matter, and `-` is the same as `_`. A test can have several tags and gets those of its groups. A test with the tag of a page is counted only there. In JUnit use `@Tag("check_out")`, in TestNG `groups`. A page without tests shows the tag that was looked for.
+- **Rules.** With `coverage.rules`, a second table lists the rules of the documents. A rule is defined where a table row, a heading or a list item begins with its id, or where a list item ends with it in brackets. A test covers the rule whose id is in its title. Ids in titles that no document defines are listed too.
 
 - **Pages** are the routes of Angular and React Router. For other applications set `pages` on the application folder, for example `lib/features/*`: every match is a page.
 - **Elements** are the values of `data-testid` on a page. Set `test_id` when you use another attribute.
-- **Tests** reach pages through Page Objects, addresses and elements. `page_objects` on the tests folder says where Page Objects are, if not all over it.
+- **Tests without such a tag** reach pages through Page Objects, addresses and elements. `page_objects` on the tests folder says where Page Objects are, if not all over it.
 
-This is reading, not measuring, so it can miss a link that is built while a test runs. Such tests are listed, and you choose their page yourself. Routes whose path is computed are listed too.
+This is reading, not measuring. Without tags it can miss a link that is built while a test runs. Such tests are listed, and you choose their page yourself. Routes whose path is computed are listed too.
 
 ## Development
 
