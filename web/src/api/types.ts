@@ -118,9 +118,10 @@ export interface TestsHistory { runs: { id: number; status: RunStatus; createdAt
 
 export interface PresetInfo { name: string; tests: string; environment: string | null; branches: Record<string, string>; target: string | null; schedule: string | null; days: string[]; next: string | null }
 
-export interface CoveredPage { folder: string; path: string; name: string; elements: { id: string; tests: string[] }[]; tests: { name: string; via: string }[] }
+export interface CoveredPage { folder: string; path: string; name: string; elements: { id: string; tests: string[] }[]; tests: { name: string; via: string }[]; tag?: string | null }
+export interface CoveredRule { id: string; text: string; file: string; tests: string[] }
 export interface CoverageState {
-  coverage: { scannedAt: string; commits: Record<string, string>; pages: CoveredPage[]; tests: string[]; problems: string[] } | null;
+  coverage: { scannedAt: string; commits: Record<string, string>; pages: CoveredPage[]; tests: string[]; problems: string[]; source?: 'list' | 'code'; otherTags?: string[]; rules?: CoveredRule[]; unknownRules?: Record<string, string[]> } | null;
   unlinked: string[];
   last: Record<string, TestStatus>;
 }

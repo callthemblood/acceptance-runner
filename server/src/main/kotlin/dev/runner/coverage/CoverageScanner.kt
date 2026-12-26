@@ -1,14 +1,18 @@
 package dev.runner.coverage
 
+import dev.runner.config.CoverageConfig
 import dev.runner.config.CoverageLink
 import kotlinx.serialization.Serializable
 import java.nio.file.Path
 import kotlin.io.path.isDirectory
 
-/** [via] says how Runner knows: the Page Object, `address`, `element` or `manual`. */
+/** [via] says how Runner knows: a tag, the Page Object, `address`, `element` or `manual`. */
 @Serializable data class PageTest(val name: String, val via: String)
 @Serializable data class CoveredElement(val id: String, val tests: List<String>)
-@Serializable data class CoveredPage(val folder: String, val path: String, val name: String, val elements: List<CoveredElement>, val tests: List<PageTest>)
+@Serializable data class CoveredPage(val folder: String, val path: String, val name: String, val elements: List<CoveredElement>, val tests: List<PageTest>,
+    /** The tag that ties tests to this page. Null when the project has no tags. */
+    val tag: String? = null,
+)
 @Serializable data class Coverage(
     val scannedAt: String,
     /** Folder key to branch and commit. */
@@ -17,6 +21,13 @@ import kotlin.io.path.isDirectory
     val tests: List<String>,
     /** What could not be read, in sentences. */
     val problems: List<String> = emptyList(),
+    /** `list` when the framework listed the tests itself, `code` when Runner read them. */
+    val source: String = "code",
+    /** Tags of tests that are no page, such as `@smoke`. */
+    val otherTags: List<String> = emptyList(),
+    val rules: List<CoveredRule> = emptyList(),
+    /** Ids in the names of tests that no document defines, with the tests. */
+    val unknownRules: Map<String, List<String>> = emptyMap(),
 ) {
     val unlinked: List<String> get() = pages.flatMap { it.tests }.map { it.name }.toSet().let { linked -> tests.filter { it !in linked } }
 
@@ -24,8 +35,11 @@ import kotlin.io.path.isDirectory
     fun plus(other: Coverage) = copy(
         commits = commits + other.commits, tests = (tests + other.tests).distinct(), problems = (problems + other.problems).distinct(),
         pages = pages.zip(other.pages) { a, b ->
-            a.copy(tests = (a.tests + b.tests).distinctBy { it.name }, elements = a.elements.zip(b.elements) { x, y -> x.copy(tests = (x.tests + y.tests).distinct()) })
+            a.copy(tag = a.tag ?: b.tag, tests = (a.tests + b.tests).distinctBy { it.name }, elements = a.elements.zip(b.elements) { x, y -> x.copy(tests = (x.tests + y.tests).distinct()) })
         },
+        source = if (source == other.source) source else "code", otherTags = (otherTags + other.otherTags).distinct(),
+        rules = rules.zip(other.rules) { a, b -> a.copy(tests = (a.tests + b.tests).distinct()) },
+        unknownRules = (unknownRules.keys + other.unknownRules.keys).associateWith { (unknownRules[it].orEmpty() + other.unknownRules[it].orEmpty()).distinct() },
     )
 
     /** With the links the user made. They replace what the code seems to say about these tests. */
@@ -42,22 +56,26 @@ import kotlin.io.path.isDirectory
 /** Finds out which tests touch which pages, by reading the code of both. Nothing is run. */
 object CoverageScanner {
     class App(val key: String, val folder: Path, val source: String?, val attribute: String)
-    class Tests(val folder: Path, val objects: String?)
+    /** [listed]: what the framework says about its tests, or null to go by the code alone. */
+    class Tests(val folder: Path, val objects: String?, val listed: List<ListedTest>? = null)
 
     private class Element(val page: Int, val id: String)
     /** A class that stands for a page. [members]: method or field to the code of it. */
     private class PageObject(val name: String, val members: Map<String, Code>, val code: Code)
 
-    fun scan(apps: List<App>, tests: Tests, scannedAt: String, commits: Map<String, String>): Coverage {
+    fun scan(apps: List<App>, tests: Tests, scannedAt: String, commits: Map<String, String>, how: CoverageConfig = CoverageConfig(), rules: List<CoveredRule> = emptyList()): Coverage {
         val problems = mutableListOf<String>()
         val pages = apps.flatMap { app ->
             val finder = AppPages(app.folder, app.attribute)
-            finder.find(app.source).map { app.key to it }.also {
+            finder.find(app.source).map { app.key to if (how.elements) it else it.copy(elements = emptySet()) }.also {
                 if (finder.skipped.isNotEmpty()) problems += "Some routes of folder ${app.key} could not be read: ${finder.skipped.distinct().take(5).joinToString()}${if (finder.skipped.distinct().size > 5) " and others" else ""}."
                 if (it.isEmpty()) problems += "No pages were found in folder ${app.key}. Set \"pages\" for it, for example lib/features/*." }
-        }
-        if (pages.isNotEmpty() && pages.all { it.second.elements.isEmpty() }) problems += "No elements with ${apps.map { it.attribute }.distinct().joinToString()} were found, so only whole pages are counted."
-        val cases = TestSources.find(tests.folder)
+        }.filterNot { (_, page) -> how.exclude.any { pattern -> glob(pattern).let { it.matches(page.path) || it.matches(page.path.trim('/')) || it.matches(page.name) } } }
+        val cases = cases(tests, problems)
+        val expected = pages.map { (_, page) -> how.tag.replace("{page}", tagName(page)) }
+        val byTag = expected.indices.groupBy { tagKey(expected[it]) }
+        val tagged = cases.any { it.tags.isNotEmpty() }
+        if (how.elements && pages.isNotEmpty() && pages.all { it.second.elements.isEmpty() } && cases.none { case -> case.tags.any { tagKey(it) in byTag } }) problems += "No elements with ${apps.map { it.attribute }.distinct().joinToString()} were found, so only whole pages are counted."
         if (cases.isEmpty()) problems += "No tests were found in the tests folder."
 
         val known = pages.flatMapIndexed { i, (_, page) -> page.elements.map { Element(i, it) } }
@@ -70,27 +88,54 @@ object CoverageScanner {
         val pageTests = pages.map { linkedMapOf<String, String>() }
         val elementTests = mutableMapOf<Pair<Int, String>, MutableSet<String>>()
         for (case in cases) {
+            val own = case.tags.flatMap { tag -> byTag[tagKey(tag)].orEmpty().map { it to tag } }
+            for ((i, tag) in own) pageTests[i].putIfAbsent(case.name, "tag $tag")
+            // Whoever wrote the tags knows better than the code: a test passes many pages on its way.
+            fun link(i: Int, via: String) { if (own.isEmpty()) pageTests[i].putIfAbsent(case.name, via) }
             val code = Code(case.code)
             val touched = touched(case, code, byName)
-            for (page in touched.keys) for (i in pagesOf.getValue(page)) pageTests[i].putIfAbsent(case.name, page.name)
+            for (page in touched.keys) for (i in pagesOf.getValue(page)) link(i, page.name)
             val addresses = code.strings.map { it.second }.mapNotNull(::address)
-            pages.forEachIndexed { i, (_, page) -> if (addresses.any { matches(page.path, it) }) pageTests[i].putIfAbsent(case.name, "address") }
+            pages.forEachIndexed { i, (_, page) -> if (addresses.any { matches(page.path, it) }) link(i, "address") }
             val mentioned = code.strings.map { it.second } + touched.values.flatten()
             for (id in mentioned.flatMapTo(linkedSetOf(), index::idsIn)) {
                 val same = holders.getValue(id)
                 // A menu is on every page. It counts only where the test is already.
-                if (same.size == 1) pageTests[same.single().page].putIfAbsent(case.name, "element")
+                if (same.size == 1) link(same.single().page, "element")
                 for (element in same) if (case.name in pageTests[element.page]) elementTests.getOrPut(element.page to id) { linkedSetOf() } += case.name
             }
         }
+        val names = cases.map { it.name }.distinct()
+        val mentioned = if (how.rules.isEmpty()) emptyMap() else Rules.inTests(names, Regex(how.ruleId))
         return Coverage(
             scannedAt, commits,
             pages.mapIndexed { i, (key, page) ->
-                CoveredPage(key, page.path, page.name, page.elements.sorted().map { CoveredElement(it, elementTests[i to it].orEmpty().toList()) }, pageTests[i].map { PageTest(it.key, it.value) })
+                CoveredPage(key, page.path, page.name, page.elements.sorted().map { CoveredElement(it, elementTests[i to it].orEmpty().toList()) }, pageTests[i].map { PageTest(it.key, it.value) }, expected[i].takeIf { tagged })
             },
-            cases.map { it.name }.distinct(), problems,
+            names, problems, if (tests.listed != null) "list" else "code",
+            cases.flatMap { it.tags }.distinct().filter { tagKey(it) !in byTag }.sorted(),
+            rules.map { it.copy(tests = mentioned[it.id].orEmpty()) }, if (how.rules.isEmpty()) emptyMap() else (mentioned - rules.map { it.id }.toSet()).toSortedMap(),
         )
     }
+
+    /** The tests as the framework lists them, each with its code where that can be found: by its name, or by its line when the title is computed. */
+    private fun cases(tests: Tests, problems: MutableList<String>): List<TestCase> {
+        val read = TestSources.all(tests.folder)
+        if (tests.listed == null) {
+            read.count { it.computed }.takeIf { it > 0 }?.let { problems += "$it ${if (it == 1) "test has a title that is" else "tests have titles that are"} put together while the tests load, so the code does not say ${if (it == 1) "it" else "them"}. Set coverage.tests to list for a Playwright folder." }
+            return read.filter { !it.computed }
+        }
+        val byName = read.associateBy { it.name }; val byLine = read.associateBy { it.file to it.line }
+        return tests.listed.map { test ->
+            val code = byName[test.name] ?: byLine[test.file to test.line]
+            TestCase(test.name, code?.body.orEmpty(), code?.before.orEmpty(), code?.code.orEmpty(), code?.variables.orEmpty(), test.tags, test.file, test.line)
+        }
+    }
+
+    /** `lib/features/check_out` is `check_out`, `/admin/users/:id` is `users`, the start page is `home`. */
+    private fun tagName(page: AppPage) = page.path.split('/').lastOrNull { it.isNotEmpty() && it.first() !in ":*[" } ?: "home"
+    private fun tagKey(tag: String) = tag.lowercase().replace('-', '_')
+    private fun glob(pattern: String) = Regex(pattern.split('*').joinToString(".*", transform = Regex::escape), RegexOption.IGNORE_CASE)
 
     private fun objects(tests: Tests): List<PageObject> {
         val folder = tests.objects?.let { tests.folder.resolve(it.trim('/')).normalize() }?.takeIf { it.startsWith(tests.folder) && it.isDirectory() } ?: tests.folder

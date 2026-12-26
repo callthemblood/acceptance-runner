@@ -104,6 +104,13 @@ flaky_tests:                       # neither do these
   - { test: demo.CartTest.counts_the_total, note: DEMO-14 }
 presets:                           # saved runs
   - { name: Nightly, tests: tests, environment: local, branches: { app: main }, schedule: "02:00", days: [mon, tue, wed, thu, fri] }
+coverage:                          # all of it is optional
+  tests: list                      # ask Playwright for its tests, or "code" to read them
+  tag: "@{page}"                   # the tag of a page's tests
+  exclude: [old_page]           # pages that need no tests
+  elements: false                  # do not look for data-testid
+  rules: doc/**/*.md               # documents that define rules such as CRT-1
+  rule_id: "[A-Z]{2,6}-\\d+"
 coverage_links:                    # for tests whose page cannot be read from the code
   - { test: demo.ApiTest.is_up, page: /status }
 ```
@@ -183,13 +190,18 @@ Values typed into fields that are named like a password, token or card are hidde
 
 ## Coverage
 
-Runner reads the code of the application and of the tests. It runs nothing.
+The application is not started. Runner reads its code, and asks Playwright which tests there are.
+
+- **Where tests come from.** For Playwright, Runner installs the packages of the lock file without their scripts and calls `npx playwright test --list --reporter=json`, which needs neither the application nor a browser. It loads the test code, so the commands of the project must be approved. When that does not work, the page says why, and the code is read instead. Selenium and Appium tests are always read from the code. Set `coverage.tests` to `code` to do that for Playwright too.
+- **Own names for `test`.** Wrappers such as `export const scenario = test.extend(…)` and `export const feature = test.describe` are recognized, also when one wraps another.
+- **Tags** tie a test to its pages: `@check_out` belongs to the page `check_out`. `{page}` in `coverage.tag` is the folder name of a page or the last fixed part of its address, `home` for `/`. Capitals do not matter, and `-` is the same as `_`. A test can have several tags and gets those of its groups. A test with the tag of a page is counted only there. In JUnit use `@Tag("check_out")`, in TestNG `groups`. A page without tests shows the tag that was looked for.
+- **Rules.** With `coverage.rules`, a second table lists the rules of the documents. A rule is defined where a table row, a heading or a list item begins with its id. A test covers the rule whose id is in its title. Ids in titles that no document defines are listed too.
 
 - **Pages** are the routes of Angular and React Router. For other applications set `pages` on the application folder, for example `lib/features/*`: every match is a page.
 - **Elements** are the values of `data-testid` on a page. Set `test_id` when you use another attribute.
-- **Tests** reach pages through Page Objects, addresses and elements. `page_objects` on the tests folder says where Page Objects are, if not all over it.
+- **Tests without such a tag** reach pages through Page Objects, addresses and elements. `page_objects` on the tests folder says where Page Objects are, if not all over it.
 
-This is reading, not measuring, so it can miss a link that is built while a test runs. Such tests are listed, and you choose their page yourself. Routes whose path is computed are listed too.
+This is reading, not measuring. Without tags it can miss a link that is built while a test runs. Such tests are listed, and you choose their page yourself. Routes whose path is computed are listed too.
 
 ## Development
 

@@ -81,6 +81,21 @@ data class Preset(
     val maxFailures: Int? = null,
 )
 
+/** How the Coverage page finds tests and ties them to pages. */
+data class CoverageConfig(
+    /** `list` asks Playwright, `code` reads the test files. Null takes the list where there is one. */
+    val tests: String? = null,
+    /** Pages that need no tests, by path or name. `*` stands for anything. */
+    val exclude: List<String> = emptyList(),
+    /** The tag of a page's tests. `{page}` is the name of its folder or the last part of its address. */
+    val tag: String = "@{page}",
+    /** False for applications without test attributes. */
+    val elements: Boolean = true,
+    /** Documents that define rules, as patterns from the root of the repository. */
+    val rules: List<String> = emptyList(),
+    val ruleId: String = "[A-Z]{2,6}-\\d+",
+)
+
 data class ProjectConfig(
     val project: String,
     val repos: Map<String, RepoConfig>,
@@ -92,6 +107,7 @@ data class ProjectConfig(
     val coverageLinks: List<CoverageLink> = emptyList(),
     /** For all commands. Folders and environments can change them. */
     val env: Map<String, String> = emptyMap(),
+    val coverage: CoverageConfig = CoverageConfig(),
 )
 
 /** [field] is a path of keys as in the file, for example `folders.e2e.run`. Empty when the whole file is wrong. */

@@ -43,13 +43,14 @@ export function toMarkdown(report: BugReport): string {
   }).join('\n\n').replace(/\n{4,}/g, '\n\n\n').trim() + '\n';
 }
 
-const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** For text between tags only, where quotes need nothing. Some editors show their codes as they are. */
+const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 /** For pasting into Jira, Slack or a document with its formatting. */
 export function toHtml(report: BugReport): string {
   return parts(report).map((p) => {
     if ('head' in p) return `<h3>${escape(p.head)}</h3>`;
     if ('list' in p) return `<${p.ordered ? 'ol' : 'ul'}>${p.list.map((x) => `<li>${escape(x)}</li>`).join('')}</${p.ordered ? 'ol' : 'ul'}>`;
-    if ('code' in p) return `<pre><code>${escape(p.code)}</code></pre>`;
+    if ('code' in p) return `<pre>${escape(p.code)}</pre>`;
     if ('facts' in p) return `<ul>${p.facts.map(([name, value]) => `<li><strong>${escape(name)}:</strong> ${escape(value)}</li>`).join('')}</ul>`;
     return `<p>${p.text === '' ? '<br>' : escape(p.text)}</p>`;
   }).join('');

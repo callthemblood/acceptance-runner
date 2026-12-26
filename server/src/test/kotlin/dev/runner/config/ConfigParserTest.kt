@@ -222,4 +222,12 @@ class ConfigParserTest {
         assertEquals("environments.local.services.db" to "Unknown field \"url\".".let { it }, env("services: { db: { start: y, url: 'http://x' } }").let { it.first.substringBeforeLast(".url") to it.second })
         assertEquals("environments.local.services.db.start", env("services: { db: { ready: 'tcp://localhost:1' } }").first)
     }
+
+    @Test fun `coverage has its own settings`() {
+        assertEquals(CoverageConfig(), ok(base).coverage)
+        assertEquals(CoverageConfig("code", listOf("old_page"), "@page:{page}", false, listOf("doc/**/*.md"), "R\\d+"),
+            ok(base + "coverage: { tests: code, exclude: old_page, tag: '@page:{page}', elements: false, rules: [doc/**/*.md], rule_id: 'R\\d+' }").coverage)
+        fun wrong(body: String) = invalid(base + "coverage: { $body }").single().field
+        assertEquals(listOf("coverage.tests", "coverage.tag", "coverage.rule_id", "coverage.test"), listOf("tests: all", "tag: page", "rule_id: '['", "test: list").map(::wrong))
+    }
 }

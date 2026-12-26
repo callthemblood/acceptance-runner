@@ -45,9 +45,20 @@ private fun Section.project(): ProjectConfig {
     presets.groupBy { it.name }.filter { it.key.isNotEmpty() && it.value.size > 1 }.keys.forEach { error("presets", "Two saved runs are named \"$it\".") }
     val links = items("coverage_links") { CoverageLink(required("test"), required("page")) }
     val env = variables("env")
+    val coverage = nested("coverage") { coverage() } ?: CoverageConfig()
     ignore("release")
     reportUnknown()
-    return ProjectConfig(project, repos, folders, environments, known, flaky, presets, links, env)
+    return ProjectConfig(project, repos, folders, environments, known, flaky, presets, links, env, coverage)
+}
+
+private fun Section.coverage(): CoverageConfig {
+    val tests = text("tests")
+    if (tests != null && tests !in setOf("list", "code")) error("tests", "Tests must be list or code.")
+    val tag = text("tag") ?: CoverageConfig().tag
+    if ("{page}" !in tag || !tag.startsWith("@")) error("tag", "A tag starts with @ and has {page} in it, for example \"@{page}\".")
+    val id = text("rule_id") ?: CoverageConfig().ruleId
+    if (runCatching { Regex(id) }.isFailure) error("rule_id", "This is not a regular expression.")
+    return CoverageConfig(tests, listOrText("exclude"), tag, text("elements") == null || flag("elements"), listOrText("rules"), id)
 }
 
 private fun Section.repoUrl(): String = required("url").also {
@@ -234,6 +245,12 @@ private class Section(private val node: YamlMap, private val name: String, priva
             val section = Section(value, at, errors, key.location.line)
             key.content to section.read().also { section.reportUnknown() }
         }.toMap()
+    }
+
+    fun <T> nested(field: String, read: Section.() -> T): T? = when (val value = value(field)) {
+        null -> null
+        is YamlMap -> Section(value, path(field), errors, entry(field)!!.key.location.line).let { section -> section.read().also { section.reportUnknown() } }
+        else -> null.also { error(field, "\"$field\" needs settings.") }
     }
 
     fun <T> items(field: String, read: Section.() -> T): List<T> {

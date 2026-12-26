@@ -86,7 +86,16 @@ environments:
     services:                     # start first, stop last
       api: { folder: api, start: ./gradlew bootRun, ready: http://localhost:8080/health }`}</pre></section>
         <section id="plan"><h2>Saved runs</h2><p>In New run press <b>Save this run…</b>. Give a time, and it starts by itself while Runner is open.</p></section>
-        <section id="coverage"><h2>Coverage</h2><p>Press <b>Scan the code</b> on the <Link to="/coverage">Coverage</Link> page to see which pages no test opens. For a test without a page, choose the page yourself.</p></section>
+        <section id="coverage"><h2>Coverage</h2>
+          <p>Give tests the tag of their page. For the folder <span className="mono">lib/features/check_out</span> or the address <span className="mono">/check-out</span> it is <span className="mono">@check_out</span>:</p>
+          <pre className="mono">{`test.describe('Check-out', { tag: '@check_out' }, () => { … });
+
+// runner.yaml, only if the usual is not right
+coverage:
+  tag: "@{page}"
+  exclude: [old_page]
+  rules: doc/**/*.md     # a table of rules such as CRT-1`}</pre>
+          <p>Press <b>Scan the code</b> on the <Link to="/coverage">Coverage</Link> page to see which pages no test opens. For a test without a page, choose the page yourself.</p></section>
         <section id="trouble"><h2>When it does not work</h2>
           <ul>
             <li><b>Git has no access</b>: <span className="mono">git ls-remote</span> with the same address must work in the terminal without a question.</li>

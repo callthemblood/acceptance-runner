@@ -447,6 +447,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             NSPasteboard.general.setString(text, forType: .string)
             return
         }
+        if let text = body["copyText"] as? String {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            return
+        }
         if let addresses = body["copyFiles"] as? [String] { return copyFiles(addresses.compactMap(URL.init(string:)).filter { $0.scheme == "http" && isOwn($0) }) }
         guard let text = body["copyImage"] as? String, let url = URL(string: text), url.scheme == "http", isOwn(url) else { return }
         URLSession.shared.dataTask(with: url) { data, _, _ in

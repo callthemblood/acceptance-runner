@@ -12,6 +12,9 @@ import dev.runner.config.commands
 import dev.runner.config.commandsHash
 import dev.runner.coverage.Coverage
 import dev.runner.coverage.CoverageScanner
+import dev.runner.coverage.ListException
+import dev.runner.coverage.Rules
+import dev.runner.coverage.TestList
 import dev.runner.run.CommandsNotApproved
 import dev.runner.run.InvalidRequest
 import dev.runner.run.NotFound
@@ -113,7 +116,7 @@ fun Route.projectRoutes(app: App) {
     get("/projects/{id}/coverage") { call.respond(coverage(app, project(app))) }
     post("/projects/{id}/coverage/scan") {
         val project = project(app)
-        app.projects.saveCoverage(project.id, JSON.encodeToString(scan(app, read(project).valid(), call.receive<ScanCoverage>().branches)))
+        app.projects.saveCoverage(project.id, JSON.encodeToString(scan(app, project, read(project).valid(), call.receive<ScanCoverage>().branches)))
         call.respond(coverage(app, project))
     }
 }
@@ -145,7 +148,7 @@ private fun coverage(app: App, project: Project): CoverageMessage {
 }
 
 /** Reads the code of the application and test folders on [branches], or on the default ones. */
-private suspend fun scan(app: App, config: ProjectConfig, branches: Map<String, String>): Coverage {
+private suspend fun scan(app: App, project: Project, config: ProjectConfig, branches: Map<String, String>): Coverage {
     val tests = config.folders.filter { it.value.use == FolderUse.TESTS }.ifEmpty { throw InvalidRequest("No folder is used as tests yet.") }
     val apps = config.folders.filter { it.value.use == FolderUse.APP }.ifEmpty { throw InvalidRequest("No folder is used as an application yet.") }
     val work = app.home.resolve("work/scan-${UUID.randomUUID()}")
@@ -162,10 +165,21 @@ private suspend fun scan(app: App, config: ProjectConfig, branches: Map<String, 
                 }
                 val path = copy.resolve(folder.path.trim('/')).normalize()
                 if (!path.isDirectory() || !isBelow(path, copy)) throw InvalidRequest("Folder ${folder.path} does not exist on branch $branch.")
-                path to "$branch at ${sha.take(10)}"
+                Triple(path, "$branch at ${sha.take(10)}", copy)
             }
+            val how = config.coverage
+            val rules = if (how.rules.isEmpty()) emptyList() else folders.values.map { it.third }.distinct().flatMap { Rules.read(it, how.rules, Regex(how.ruleId)) }.distinctBy { it.id }
             val pages = apps.map { (key, folder) -> CoverageScanner.App(key, folders.getValue(key).first, folder.pages, folder.testId ?: "data-testid") }
-            tests.map { (key, folder) -> CoverageScanner.scan(pages, CoverageScanner.Tests(folders.getValue(key).first, folder.pageObjects), Instant.now().toString(), folders.mapValues { it.value.second }) }.reduce(Coverage::plus)
+            tests.map { (key, folder) ->
+                val (dir, _, copy) = folders.getValue(key)
+                var note: String? = null
+                val listed = if (how.tests == "code" || how.tests == null && folder.framework != "playwright") null else try {
+                    // Listing loads the project's code, as a run does.
+                    if (app.projects.approvedCommands(project.id) != config.commandsHash()) throw ListException("the commands of runner.yaml are not approved yet. Start a run once")
+                    TestList(app.processes).of(folder, dir, copy, (config.env + folder.env).filterValues { "\${" !in it })
+                } catch (e: ListException) { note = "The tests of $key were read from the code, because ${e.message}."; null }
+                CoverageScanner.scan(pages, CoverageScanner.Tests(dir, folder.pageObjects, listed), Instant.now().toString(), folders.mapValues { it.value.second }, how, rules).let { found -> note?.let { found.copy(problems = found.problems + it) } ?: found }
+            }.reduce(Coverage::plus)
         } finally {
             delete(work)
         }
