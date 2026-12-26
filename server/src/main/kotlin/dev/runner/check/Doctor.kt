@@ -35,12 +35,13 @@ class Doctor(private val git: GitClient, private val tools: Tools, private val d
     suspend fun check(config: ProjectConfig, configDir: Path): List<Check> = coroutineScope {
         val tests = config.folders.filter { it.value.use == FolderUse.TESTS }
         if (tests.isEmpty()) return@coroutineScope listOf(Check(PROJECT, "Tests", CheckStatus.FAIL, "No folder is used as tests.", "Set up a folder with tests in Configuration."))
-        val commands = config.folders.values.flatMap { listOfNotNull(it.install, it.build, it.run) } + config.environments.values.flatMap { listOfNotNull(it.start, it.stop) }
+        val started = config.environments.values.flatMap { it.services.values + it }
+        val commands = config.folders.values.flatMap { listOfNotNull(it.install, it.build, it.before, it.run, it.after) } + started.flatMap { listOfNotNull(it.start, it.stop) }
         val jobs = listOf(
             async { config.repos.map { (name, repo) -> async { repository(config, name, repo.url, repo.branch) } }.awaitAll().flatten() },
             async { programs(commands) },
-            async { tests.flatMap { (key, folder) -> settings(key, folder, configDir) } + config.environments.values.flatMap { env -> file(env.envFile, configDir) } },
-            async { config.environments.flatMap { (name, env) -> environment(name, env.ready.takeIf { env.start != null }, env.url) } },
+            async { tests.flatMap { (key, folder) -> settings(key, folder, configDir) } + started.flatMap { env -> file(env.envFile, configDir) } },
+            async { config.environments.flatMap { (name, env) -> env.services.flatMap { (service, s) -> environment("$name, $service", s.ready, null) } + environment(name, env.ready.takeIf { env.start != null }.orEmpty(), env.url) } },
             async { tests.values.map { it.framework }.distinct().flatMap { browsers(it) } },
             async { if (tests.values.any { it.framework == "appium" }) mobile(ownServer(tests.values, configDir)) else emptyList() },
         )
@@ -124,15 +125,12 @@ class Doctor(private val git: GitClient, private val tools: Tools, private val d
     }
     private fun path(name: String, dir: Path): Path = if (name.startsWith("~/")) Path.of(System.getProperty("user.home"), name.drop(2)) else dir.resolve(name).normalize()
 
-    private fun environment(name: String, ready: String?, url: String?): List<Check> = listOfNotNull(
-        ready?.let {
+    private fun environment(name: String, ready: List<String>, url: String?): List<Check> = ready.map {
             if (answers(it)) Check(PROJECT, "Environment $name", CheckStatus.WARN, "Something already answers at $it.", "Stop it before a run. Runner starts the application itself.")
             else Check(PROJECT, "Environment $name", CheckStatus.OK, "$it is free.")
-        },
-        url?.takeIf { ready == null }?.let {
+        } + listOfNotNull(url?.takeIf { ready.isEmpty() }?.let {
             if (answers(it)) Check(PROJECT, "Environment $name", CheckStatus.OK, "$it can be reached.") else Check(PROJECT, "Environment $name", CheckStatus.WARN, "$it cannot be reached now.", "Check the address and the VPN.")
-        },
-    )
+        })
     private fun answers(address: String): Boolean = try {
         val uri = URI(address); val port = if (uri.port > 0) uri.port else if (uri.scheme == "https") 443 else 80
         Socket().use { it.connect(InetSocketAddress(uri.host, port), 3000) }; true
@@ -153,7 +151,7 @@ class Doctor(private val git: GitClient, private val tools: Tools, private val d
 
     /** `APPIUM_URL` in an env_file: the person runs Appium themselves. */
     private fun ownServer(tests: Collection<FolderConfig>, dir: Path): String? = tests.filter { it.framework == "appium" }.firstNotNullOfOrNull { folder ->
-        folder.envFile?.let { path(it, dir) }?.takeIf { it.isRegularFile() }?.let { EnvFile.parse(it.readText())["APPIUM_URL"] }
+        folder.env["APPIUM_URL"] ?: folder.envFile?.let { path(it, dir) }?.takeIf { it.isRegularFile() }?.let { EnvFile.parse(it.readText())["APPIUM_URL"] }
     }
 
     private suspend fun mobile(own: String?): List<Check> = coroutineScope {

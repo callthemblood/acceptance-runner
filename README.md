@@ -75,19 +75,25 @@ folders:
     repo: tests
     path: /
     use: tests
-    framework: selenium            # or playwright
+    framework: selenium            # or playwright, or appium
     run: ./gradlew test --tests {filter}
     results: build/test-results/**/*.xml
     artifacts: build/screenshots
     env_file: ~/shop-tests.env     # settings on this computer
     secrets: [SHOP_PASSWORD]       # hidden in logs
+    env: { API_URL: "${RUNNER_URL}/api", TZ: Europe/Warsaw }
+    before: ./seed.sh              # after the application is ready
+    after: ./clean.sh              # always, also after a failure
+    timeout: 30m                   # end the tests after this time
 environments:
   local:
     folder: app
     start: docker compose up -d --build
     stop: docker compose down -v
-    ready: http://localhost:8080
+    ready: [http://localhost:8080, tcp://localhost:5432]
     timeout: 10m
+    services:                      # start before this, stop after it
+      mail: { folder: app, start: npx maildev, ready: http://localhost:1080 }
   staging:
     url: https://staging.example.com
     confirm: true                  # ask before every run
@@ -109,6 +115,21 @@ coverage_links:                    # for tests whose page cannot be read from th
 - `results` is where the JUnit XML files appear. Playwright does not need it either.
 - `artifacts` is a folder or pattern with screenshots. A file belongs to the test whose method name is in its path.
 
+**Commands.** `build`, `install`, `before`, `after`, `start` and `stop` take one command or a list. A list ends at the first command that fails:
+
+```yaml
+install:
+  - npm ci
+  - npx playwright install chromium
+  - npm run build:app
+```
+
+**Variables.** `env` can stand at the top of the file for all commands, on a folder, on an environment and on a service. Later ones in this order win. `${NAME}` takes the value of another variable, for example `PATH: "${HOME}/flutter/bin:${PATH}"` or `JAVA_HOME: /opt/jdk-21`. An `env_file` wins over `env`, because it belongs to this computer. Variables of the environment also reach the tests. Passwords belong in `env_file`.
+
+**When an application is ready.** All addresses in `ready` must answer with success. `ready_status: 401` waits for another status, and `tcp://host:port` only for an open port. `ready_text: Listening on` waits for a text in the output of `start`. Without any of these, Runner waits until `start` ends, as `docker compose up -d` does.
+
+**Services** are commands that keep running beside the application: a second server, a mock, a mail box. They start one after another, each with its own `start`, `stop`, `folder`, `ready`, `timeout` and `env`.
+
 **Marks.** The Tests page lists every test with its last runs. Mark one as flaky or as a known failure there or in a report, or choose several and run only those. With `cause`, a known failure counts only while its error starts with that text. Another error is New.
 
 **Runs that did not finish** are never green. When fewer tests ran than expected, the report says how many. Runner compares with the last run of the same test code, or with what Playwright says. After a change of the test code a drop is only mentioned, because tests may have been removed.
@@ -117,7 +138,7 @@ coverage_links:                    # for tests whose page cannot be read from th
 
 **What commands get**
 
-- They run in their folder, with your own environment variables and those from `env_file`. The file is also copied to the folder as `.env` when there is none.
+- They run in their folder, with your own environment variables, `env` and `env_file`. The file is also copied to the folder as `.env` when there is none.
 - `RUNNER_DIR_APP`, `RUNNER_DIR_TESTS` and so on hold the path of each folder. Repositories lie next to each other, so `../app` works too.
 - `RUNNER_URL` is the `url` of the environment.
 

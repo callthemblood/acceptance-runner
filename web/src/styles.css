@@ -148,3 +148,5 @@ dialog.wide { width: min(920px, 94vw); max-width: none; }
 .report { max-height: 58vh; overflow: auto; background: var(--well); border: 1px solid var(--line); border-radius: 6px; padding: 18px 22px; }
 .report h3 { font-size: 15px; color: var(--strong); margin: 18px 0 6px; } .report h3:first-child { margin-top: 0; }
 .report ol, .report ul { padding-left: 22px; } .report li { margin: 3px 0; overflow-wrap: anywhere; } .report pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; margin: 8px 0; color: var(--quiet); }
+textarea.grow { min-height: 44px; padding: 10px 12px; resize: vertical; line-height: 1.5; }
+details > summary { cursor: pointer; color: var(--accent); padding: 4px 0; } details[open] > summary { margin-bottom: 12px; }

@@ -68,4 +68,10 @@ class JUnitReportTest {
         assertEquals("\"status\": expected \"2 to go\", got \"Could not save\"", cause("Error: expect(locator).toHaveText(expected) failed\n\nLocator:  getByTestId('status')\nExpected: \"2 to go\"\nReceived: \"Could not save\"\n"))
         assertEquals("the button \"Pay\": expected visible, got element(s) not found", cause("Error: expect(locator).toBeVisible() failed\n\nLocator: getByRole('button', { name: 'Pay' })\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n"))
     }
+
+    @Test fun `a timeout of playwright says what stood in the way`() {
+        val text = "Test timeout of 30000ms exceeded.\n\nError: locator.tap: Target page has been closed\nCall log:\n  - waiting for locator('menu')\n    - locator resolved to <a></a>\n  56 × waiting for element to be visible\n     - element is visible, enabled and stable\n     - element is outside of the viewport\n   - retrying tap action"
+        val file = temp.resolve("t.xml").also { it.writeText("<testsuite><testcase classname='a.spec.ts' name='x'><failure message='Test timeout of 30000ms exceeded.'>${text.replace("<", "&lt;")}</failure></testcase></testsuite>") }
+        assertEquals("Test timeout of 30000ms exceeded. tap menu: element is outside of the viewport", JUnitReport.read(listOf(file)).single().cause)
+    }
 }

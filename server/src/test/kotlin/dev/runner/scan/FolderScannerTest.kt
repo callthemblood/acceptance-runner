@@ -130,4 +130,14 @@ class FolderScannerTest {
         root.resolve("empty").createDirectories()
         assertEquals(listOf("web"), scan().map { it.path })
     }
+
+    @Test fun `a script that builds the application is part of the installation`() {
+        flutter()
+        file("test/acceptance/package.json", """{ "scripts": { "build:app": "cd ../.. && flutter build web", "test": "playwright test" } }"""); file("test/acceptance/package-lock.json")
+        file("test/acceptance/playwright.config.ts", "export default { webServer: { command: 'npx http-server ../../build/web' } }")
+        assertEquals("npm ci && npm run build:app", scan().at("test/acceptance").config!!.install)
+        assertNull(scan().at("/").config!!.build)
+        file("test/acceptance/package.json", "{}")
+        assertEquals("npm ci" to "flutter build web", scan().let { it.at("test/acceptance").config!!.install!! to it.at("/").config!!.build!! })
+    }
 }

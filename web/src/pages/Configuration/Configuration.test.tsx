@@ -103,3 +103,19 @@ test('a folder that is the whole repository is called so', async () => {
   openApp('/configuration');
   expect(await screen.findByRole('row', { name: /crm-api.*Whole repository/ })).toBeVisible();
 });
+
+test('several commands are saved as a list, and variables as names with values', async () => {
+  const sent = fakeApi();
+  const user = openApp('/configuration');
+  await user.type(await screen.findByLabelText('Start command of local'), '{Enter}./seed.sh');
+  await user.click(screen.getAllByText('More settings', { selector: 'summary' })[0]!);
+  const variables = screen.getByLabelText('Variables of local');
+  await user.type(variables, 'API=http://x/a=b{Enter}HAL');
+  expect(screen.getByText(/Not saved: “HAL”/)).toBeVisible();
+  await user.type(screen.getByLabelText('Variables of the project'), 'TZ=UTC');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(puts(sent)).toHaveLength(1));
+  const saved = parse(puts(sent)[0]!.text);
+  expect(saved.environments.local.start).toEqual(['docker compose up -d', './seed.sh']);
+  expect([saved.environments.local.env, saved.env]).toEqual([{ API: 'http://x/a=b' }, { TZ: 'UTC' }]);
+});

@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 
-const PARTS = [['start', 'First run'], ['read', 'Read a report'], ['failure', 'After a failure'], ['marks', 'Flaky and known'], ['evidence', 'Better reports'], ['selenium-mobile', 'Mobile in Selenium'], ['playwright-mobile', 'Mobile in Playwright'], ['appium', 'Appium'], ['plan', 'Saved runs'], ['coverage', 'Coverage'], ['trouble', 'When it does not work']] as const;
+const PARTS = [['start', 'First run'], ['read', 'Read a report'], ['failure', 'After a failure'], ['marks', 'Flaky and known'], ['evidence', 'Better reports'], ['selenium-mobile', 'Mobile in Selenium'], ['playwright-mobile', 'Mobile in Playwright'], ['appium', 'Appium'], ['settings', 'More in runner.yaml'], ['plan', 'Saved runs'], ['coverage', 'Coverage'], ['trouble', 'When it does not work']] as const;
 
 /** A short manual. It says what to do, and leaves the reasons to the README. */
 export function Guide() {
@@ -52,7 +52,9 @@ if (target != "Desktop") options.setExperimentalOption("mobileEmulation", mapOf(
   { name: 'Pixel 7', use: { ...devices['Pixel 7'] } },
   { name: 'iPhone 15', use: { ...devices['iPhone 15'] } },
 ]`}</pre>
-          <p className="quiet">These are browsers that behave like a phone. For real phones use Appium.</p></section>
+          <p className="quiet">These are browsers that behave like a phone. For real phones use Appium. The browser still names this computer as its platform, so an application that looks at <span className="mono">navigator.platform</span>, as Flutter does, shows its desktop side on a Mac and its phone side on Linux. Set it in the tests:</p>
+          <pre className="mono">{`await context.addInitScript(() =>
+  Object.defineProperty(navigator, 'platform', { get: () => 'Linux armv81' }));`}</pre></section>
         <section id="appium"><h2>Real phones, emulators and simulators with Appium</h2>
           <ol>
             <li>Choose the framework Appium for the folder with tests.</li>
@@ -65,12 +67,30 @@ if (target != "Desktop") options.setExperimentalOption("mobileEmulation", mapOf(
     .setApp(System.getenv("RUNNER_DIR_APP") + "/app/build/outputs/apk/debug/app-debug.apk")
 val driver = AndroidDriver(URI(System.getenv("APPIUM_URL")).toURL(), options)`}</pre>
           <p className="quiet">RUNNER_DIR_APP is the folder with the key “app” in runner.yaml. RUNNER_PLATFORM is android or ios, RUNNER_DEVICE the name of the device.</p></section>
+        <section id="settings"><h2>More in runner.yaml</h2>
+          <p>All of this can stand in the file. The forms have most of it under “More settings”.</p>
+          <pre className="mono">{`env: { TZ: Europe/Warsaw }        # for all commands
+folders:
+  e2e:
+    install: [npm ci, npm run build:app]
+    env: { API_URL: "\${RUNNER_URL}/api" }
+    before: ./seed.sh             # after the application is ready
+    after: ./clean.sh             # always
+    timeout: 30m
+environments:
+  local:
+    start: npm start
+    ready: [http://localhost:3000, tcp://localhost:5432]
+    ready_text: Listening on      # or a text in the output
+    services:                     # start first, stop last
+      api: { folder: api, start: ./gradlew bootRun, ready: http://localhost:8080/health }`}</pre></section>
         <section id="plan"><h2>Saved runs</h2><p>In New run press <b>Save this run…</b>. Give a time, and it starts by itself while Runner is open.</p></section>
         <section id="coverage"><h2>Coverage</h2><p>Press <b>Scan the code</b> on the <Link to="/coverage">Coverage</Link> page to see which pages no test opens. For a test without a page, choose the page yourself.</p></section>
         <section id="trouble"><h2>When it does not work</h2>
           <ul>
             <li><b>Git has no access</b>: <span className="mono">git ls-remote</span> with the same address must work in the terminal without a question.</li>
             <li><b>The application did not respond</b>: open Log, then Application. Check the address in “Readiness check”.</li>
+            <li><b>The web server that the tests start did not answer</b>: the application probably has to be built first. Add the build to the install commands.</li>
             <li><b>No tests were executed</b>: check the test command and “Result files” of the folder.</li>
             <li><b>Results from a cache</b>: add <span className="mono">--rerun</span> after the Gradle test task.</li>
             <li><b>Settings and passwords</b>: put them into a file on this computer and give its path as <span className="mono">env_file</span>. They are hidden in logs.</li>

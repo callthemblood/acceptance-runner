@@ -31,18 +31,33 @@ data class FolderConfig(
     val traceAlways: Boolean = false,
     /** Browsers or devices to choose from when starting a run. The tests get the chosen one in `RUNNER_TARGET`. */
     val targets: List<String> = emptyList(),
+    /** Around the tests, for example to fill a database. [after] runs also when the tests failed or were stopped. */
+    val before: String? = null,
+    val after: String? = null,
+    /** The tests are ended after this time. Without it only Stop ends them. */
+    val timeout: Duration? = null,
+    val env: Map<String, String> = emptyMap(),
     val envFile: String? = null,
     val secrets: List<String> = emptyList(),
 )
 
+/** How to start one thing and how to see that it is ready. Without any `ready` setting, it is ready when [start] ends. */
 data class EnvironmentConfig(
     val folder: String? = null,
     val start: String? = null,
     val stop: String? = null,
-    val ready: String? = null,
+    /** Addresses that must all answer: `http://`, `https://` or `tcp://host:port`. */
+    val ready: List<String> = emptyList(),
+    /** The status that means ready, any success when null. */
+    val readyStatus: Int? = null,
+    /** A text that must appear in the output of [start]. */
+    val readyText: String? = null,
     val timeout: Duration = 10.minutes,
     val url: String? = null,
     val confirm: Boolean = false,
+    val env: Map<String, String> = emptyMap(),
+    /** Started one after another before this one, and stopped after it. */
+    val services: Map<String, EnvironmentConfig> = emptyMap(),
     val envFile: String? = null,
     val secrets: List<String> = emptyList(),
 )
@@ -72,6 +87,8 @@ data class ProjectConfig(
     val flakyTests: List<FlakyMark> = emptyList(),
     val presets: List<Preset> = emptyList(),
     val coverageLinks: List<CoverageLink> = emptyList(),
+    /** For all commands. Folders and environments can change them. */
+    val env: Map<String, String> = emptyMap(),
 )
 
 /** [field] is a path of keys as in the file, for example `folders.e2e.run`. Empty when the whole file is wrong. */

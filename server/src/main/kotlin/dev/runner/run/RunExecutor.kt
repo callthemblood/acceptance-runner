@@ -45,6 +45,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -59,6 +60,7 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 import kotlin.io.path.readText
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -112,7 +114,10 @@ class RunExecutor(
         private val environment: EnvironmentConfig? by lazy { run.environment?.let { config.environments[it] ?: throw RunFailed("Environment $it is no longer in runner.yaml.") } }
         private val copies by lazy { Copies.plan(work, run.refs.map { it to folders.getValue(it.folder) }) }
         private val compose = ComposeProject(run.id, work.resolve(".runner").createDirectories(), processes)
-        private var started: StartedEnvironment? = null
+        /** In the order of their start: the services, then the environment itself. */
+        private val started = mutableListOf<StartedEnvironment>()
+        /** What the tests' own web server said when it did not start. */
+        private var webServer: String? = null
         /** Follows Playwright's lines. Null for other frameworks and before the tests. */
         private var list: ListProgress? = null
         private var begun: Begun? = null
@@ -140,7 +145,7 @@ class RunExecutor(
             }
             withContext(NonCancellable) {
                 server?.stop()
-                started?.stop()
+                started.asReversed().forEach { it.stop() }
                 compose.tearDown(compose.variables(computerPath())) { log.write(APPLICATION_LOG, it) }
                 log.close()
                 if (!delete(work)) LOG.warn("Some files in {} could not be deleted", work)
@@ -155,7 +160,7 @@ class RunExecutor(
             val environment = environment
             val tests = folders.getValue(run.testsFolder)
             stage(Stage.BRANCHES) {
-                mask = SecretMask(folders.values.flatMap { settings(it.envFile, it.secrets).hidden } + environment?.let { settings(it.envFile, it.secrets).hidden }.orEmpty())
+                mask = SecretMask(folders.values.flatMap { settings(it.envFile, it.secrets).hidden } + environment?.let { it.services.values + it }.orEmpty().flatMap { settings(it.envFile, it.secrets).hidden })
                 checkOut()
             }
 
@@ -163,10 +168,15 @@ class RunExecutor(
             if (builds.isEmpty()) skip(Stage.BUILD)
             else stage(Stage.BUILD) { for ((key, folder) in builds) command("build command of $key", folder.build!!, key, APPLICATION_LOG) }
 
-            if (environment?.start == null) skip(Stage.STARTUP)
+            if (environment == null || environment.start == null && environment.services.isEmpty()) skip(Stage.STARTUP)
             else stage(Stage.STARTUP) {
-                log.write(APPLICATION_LOG, "$ ${mask.apply(environment.start)}")
-                started = environments.start(compose, environment, environmentDir(), environmentVariables(), mask) { log.write(APPLICATION_LOG, it) }
+                for ((name, service) in environment.services) {
+                    log.write(APPLICATION_LOG, "[$name] $ ${mask.apply(service.start!!)}")
+                    started += environments.start(null, service, environmentDir(service), environmentVariables(service), mask) { log.write(APPLICATION_LOG, "[$name] $it") }
+                }
+                if (environment.start != null) log.write(APPLICATION_LOG, "$ ${mask.apply(environment.start)}")
+                // Also without a command of its own: this one collects the logs of the containers.
+                started += environments.start(compose, environment, environmentDir(environment), environmentVariables(environment), mask) { log.write(APPLICATION_LOG, it) }
             }
 
             val reportDir = output.resolve("report").createDirectories()
@@ -182,13 +192,18 @@ class RunExecutor(
             stage(Stage.TESTS) {
                 tests.install?.let { command("install command of ${run.testsFolder}", it, run.testsFolder, TESTS_LOG) }
                 if (tests.framework == "appium") prepareDevice(tests)
-                testsStart = Instant.now()
-                if (run.times == 1 || tests.framework == "playwright") code = runTests(tests, command, ::reports)
-                else for (round in 1..run.times) {
-                    log.write(TESTS_LOG, "Round $round of ${run.times}")
-                    code = maxOf(code, runTests(tests, command, ::reports))
-                    // Without a report the next rounds would end the same way.
-                    if (!keepRound(begun!!, testsStart)) break
+                try {
+                    tests.before?.let { command("before command of ${run.testsFolder}", it, run.testsFolder, TESTS_LOG) }
+                    testsStart = Instant.now()
+                    if (run.times == 1 || tests.framework == "playwright") code = runTests(tests, command, ::reports)
+                    else for (round in 1..run.times) {
+                        log.write(TESTS_LOG, "Round $round of ${run.times}")
+                        code = maxOf(code, runTests(tests, command, ::reports))
+                        // Without a report the next rounds would end the same way.
+                        if (!keepRound(begun!!, testsStart)) break
+                    }
+                } finally {
+                    tests.after?.let { withContext(NonCancellable) { tidyUp(it) } }
                 }
             }
             run = run.copy(exitCode = code)
@@ -203,6 +218,7 @@ class RunExecutor(
                 run = run.copy(expectedTests = expectedTests(read.size, results))
             }
             if (run.times > 1 && results.isNotEmpty()) return Verdict.ofStability(results, run.times)
+            webServer?.takeIf { results.isEmpty() && code != 0 }?.let { return Verdict(RunStatus.ERROR, "The web server that the tests start did not answer: $it If the application needs a build first, add it to the install command.") }
             return Verdict.of(code, results, run.expectedTests, store.fewerThanBefore(run, code, results.size))
         }
 
@@ -210,7 +226,7 @@ class RunExecutor(
             val found = devices.prepare(run.target) { log.write(TESTS_LOG, it) }
             log.write(TESTS_LOG, "Testing on ${found.name}")
             // Someone who has an Appium of their own says so in the env_file.
-            val url = settings(tests.envFile, tests.secrets).values["APPIUM_URL"] ?: appium.start { log.write(APPLICATION_LOG, "[appium] $it") }.also { server = it }.url
+            val url = (tests.env["APPIUM_URL"] ?: config.env["APPIUM_URL"] ?: settings(tests.envFile, tests.secrets).values["APPIUM_URL"]) ?: appium.start { log.write(APPLICATION_LOG, "[appium] $it") }.also { server = it }.url
             device = devices.variables() + mapOf("RUNNER_TARGET" to found.id, "RUNNER_DEVICE" to found.name, "RUNNER_PLATFORM" to found.platform, "APPIUM_URL" to url)
         }
 
@@ -341,12 +357,12 @@ class RunExecutor(
                 }
             }
             for ((key, folder) in folders) copyEnvFile(folder.envFile, directory(key))
-            environment?.let { if (it.start != null) copyEnvFile(it.envFile, environmentDir()) }
+            environment?.let { it.services.values + it }.orEmpty().forEach { if (it.start != null) copyEnvFile(it.envFile, environmentDir(it)) }
         }
 
         private fun url(folder: String) = config.repos.getValue(folders.getValue(folder).repo).url
         private fun directory(folder: String): Path = copies.getValue(folder).resolve(folders.getValue(folder).path.trim('/')).normalize()
-        private fun environmentDir(): Path = environment?.folder?.let { key ->
+        private fun environmentDir(env: EnvironmentConfig): Path = env.folder?.let { key ->
             if (key !in folders) throw RunFailed("The environment uses folder $key, which is not in this run.")
             directory(key)
         } ?: work
@@ -383,16 +399,30 @@ class RunExecutor(
             putAll(device)
         }
         private fun computerPath() = mapOf("PATH" to computer["PATH"].orEmpty().ifEmpty { System.getenv("PATH").orEmpty() })
-        private fun variables(folder: FolderConfig) = compose.variables(computerPath() + settings(folder.envFile, folder.secrets).values + common())
-        private fun environmentVariables(): Map<String, String> = environment!!.let { env ->
-            val folder = env.folder?.let(folders::get)?.let { settings(it.envFile, it.secrets).values }.orEmpty()
-            compose.variables(computerPath() + folder + settings(env.envFile, env.secrets).values + common())
+        private fun variables(folder: FolderConfig) = compose.variables(together(settings(folder.envFile, folder.secrets).values, listOf(config.env, folder.env, environment?.env.orEmpty())))
+        private fun environmentVariables(env: EnvironmentConfig): Map<String, String> {
+            val folder = env.folder?.let(folders::get)
+            val files = folder?.let { settings(it.envFile, it.secrets).values }.orEmpty() + settings(env.envFile, env.secrets).values
+            return compose.variables(together(files, listOf(config.env, folder?.env.orEmpty(), environment!!.env, env.env)))
+        }
+
+        /** Later ones win: `env` of the file, then the env_file, which belongs to this computer, then what Runner sets. */
+        private fun together(files: Map<String, String>, env: List<Map<String, String>>): Map<String, String> {
+            val fixed = files + common()
+            val written = mutableMapOf<String, String>()
+            for (part in env) for ((name, value) in part) written[name] = USED.replace(value) {
+                val wanted = it.groupValues[1]
+                (fixed[wanted] ?: written[wanted] ?: computerPath()[wanted] ?: computer[wanted] ?: throw RunFailed("$name in env uses $wanted, which has no value."))
+            }
+            return computerPath() + written + fixed
         }
 
         suspend fun cleanUpEnvironment() {
             val env = environment
             val begun = run.stages.any { it.stage == Stage.STARTUP && it.status != StageStatus.WAITING && it.status != StageStatus.SKIPPED }
-            if (env != null && begun && environmentDir().exists()) environments.cleanUp(env, environmentDir(), environmentVariables())
+            if (env != null && begun) for (part in listOf(env) + env.services.values.reversed()) {
+                if (environmentDir(part).exists()) environments.cleanUp(part, environmentDir(part), environmentVariables(part))
+            }
         }
 
         // Commands
@@ -401,6 +431,19 @@ class RunExecutor(
             log.write(source, "$ ${mask.apply(command)}")
             val code = processes.start(CommandSpec(command, directory(folder), variables(folders.getValue(folder))), mask) { log.write(source, it) }.awaitOrStop()
             if (code != 0) throw RunFailed("The $name ended with code $code.")
+        }
+
+        /** Never fails the run: the results are there already. */
+        private suspend fun tidyUp(command: String) {
+            try {
+                log.write(TESTS_LOG, "$ ${mask.apply(command)}")
+                val code = withTimeoutOrNull(5.minutes) {
+                    processes.start(CommandSpec(command, directory(run.testsFolder), variables(folders.getValue(run.testsFolder))), mask) { log.write(TESTS_LOG, it) }.awaitOrStop()
+                }
+                if (code != 0) log.write(TESTS_LOG, if (code == null) "The after command did not finish within 5 minutes." else "The after command ended with code $code.")
+            } catch (e: Exception) {
+                log.write(TESTS_LOG, "The after command could not run: ${e.message}")
+            }
         }
 
         private suspend fun runTests(tests: FolderConfig, command: TestCommand, reports: () -> List<Path>): Int = coroutineScope {
@@ -412,6 +455,7 @@ class RunExecutor(
             log.write(TESTS_LOG, "$ ${mask.apply(command.command)}")
             val process = processes.start(CommandSpec(command.command, directory(run.testsFolder), command.defaults + variables(tests) + command.env + ("RUNNER_EVIDENCE_DIR" to output.resolve("report/$EVIDENCE").createDirectories().toString())), mask) { line ->
                 log.write(TESTS_LOG, line)
+                if ("config.webServer" in line) webServer = line.trim().removePrefix("Error: ").trimEnd('.') + "."
                 list?.read(line)?.let(::show)
             }
             // Other frameworks write a report file for each class as soon as it is done.
@@ -419,7 +463,11 @@ class RunExecutor(
                 val watch = ReportWatch(reports)
                 while (true) { delay(1.seconds); watch.changed()?.let(::show) }
             } else null
-            val code = process.awaitOrStop()
+            val code = if (tests.timeout == null) process.awaitOrStop() else withTimeoutOrNull(tests.timeout) { process.awaitOrStop() }
+            if (code == null) {
+                saveUnfinished()
+                throw RunFailed("The tests did not finish within ${tests.timeout}, so Runner ended them.")
+            }
             watcher?.cancelAndJoin()
             if (list == null) ReportWatch(reports).changed()?.let(::show)
             code
@@ -482,6 +530,7 @@ class RunExecutor(
 
     private companion object {
         const val EVIDENCE = "evidence"
+        val USED = Regex("""\$\{([A-Za-z_][A-Za-z0-9_]*)}""")
         const val CACHED = "The build tool gave earlier results from its cache instead of running the tests. For Gradle, add --rerun after the test task."
         val LOG = LoggerFactory.getLogger(RunExecutor::class.java)!!
         const val MAX_CAUSE = 1_000

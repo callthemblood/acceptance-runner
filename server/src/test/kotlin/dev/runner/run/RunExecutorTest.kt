@@ -552,4 +552,51 @@ environments:
         assertEquals(listOf("CartTest.adds", "LoginTest.opens", "LoginTest.closes"), failures.map { it.test })
         assertEquals(listOf("CartTest.pays"), failures.first().alsoIn)
     }
+
+    @Test fun `variables come from the file, the computer and Runner`() {
+        e2e.tests(case("A.x"), "env > $out/env")
+        temp.resolve("e2e.env").writeText("BASE=http://own\n")
+        val run = execute(config(e2e = ", env_file: e2e.env, env: { API: '${'$'}{BASE}/api', BASE: http://file, TOKEN_COPY: '${'$'}{API_TOKEN}', LANGUAGE: '${'$'}{SHARED}-PL', WHERE: '${'$'}{RUNNER_DIR_WEB}/x', PATH: '/extra:${'$'}{PATH}' }", rest = "env: { SHARED: pl, ONLY: project }"))
+        assertEquals(RunStatus.PASSED, run.status, run.reason)
+        val env = out.resolve("env").readLines().associate { it.substringBefore('=') to it.substringAfter('=') }
+        assertEquals(listOf("http://own/api", "http://own", "tok-12345", "pl-PL", "project"), listOf("API", "BASE", "TOKEN_COPY", "LANGUAGE", "ONLY").map(env::get))
+        assertTrue(env.getValue("WHERE").endsWith("/x") && ":/extra:" in env.getValue("PATH"))
+        assertEquals("X in env uses NOPE, which has no value.", execute(config(e2e = ", env: { X: '${'$'}{NOPE}' }")).reason)
+    }
+
+    @Test fun `before and after stand around the tests, also when they fail or take too long`() {
+        e2e.tests(failed("A.x"), "echo tests >> $out/order; exit 1")
+        val around = ", before: 'echo before >> $out/order', after: 'echo after >> $out/order; exit 3'"
+        val run = execute(config(e2e = around))
+        assertEquals(listOf("before", "tests", "after"), out.resolve("order").readLines())
+        assertEquals("1 new failure.", run.reason); assertContains(log(run, "tests"), "The after command ended with code 3.")
+
+        e2e.tests(case("A.x"), "sleep 30")
+        val slow = execute(config(e2e = "$around, timeout: 2s"))
+        assertEquals(RunStatus.ERROR to "The tests did not finish within 2s, so Runner ended them.", slow.status to slow.reason)
+        assertEquals(listOf("A.x"), store.results(slow.id).map { it.result.name })
+        assertEquals("after", out.resolve("order").readLines().last())
+    }
+
+    @Test fun `services start first and stop last`() {
+        e2e.tests(case("A.x"), "echo tests >> $out/order")
+        val run = execute(config(rest = """
+environments:
+  local:
+    folder: web
+    env: { NAME: shop }
+    start: echo "app ${'$'}NAME" >> $out/order
+    stop: echo stop app >> $out/order
+    services:
+      db: { start: "echo ready; echo db ${'$'}NAME >> $out/order; sleep 60", ready_text: ready, stop: echo stop db >> $out/order }
+"""), create(environment = "local"))
+        assertEquals(RunStatus.PASSED, run.status, run.reason)
+        assertEquals(listOf("db shop", "app shop", "tests", "stop app", "stop db"), out.resolve("order").readLines())
+        assertContains(log(run, "application"), "[db] ready")
+    }
+
+    @Test fun `a web server that does not start is explained`() {
+        e2e.tests(null, "echo 'Error: Timed out waiting 60000ms from config.webServer.'; exit 1")
+        assertEquals("The web server that the tests start did not answer: Timed out waiting 60000ms from config.webServer. If the application needs a build first, add it to the install command.", execute(config()).reason)
+    }
 }

@@ -59,7 +59,7 @@ class EnvironmentManagerTest {
 
     @Test fun `address already in use stops the run`() {
         val url = server { 500 }
-        assertEquals("Something already answers at $url. Stop it and run again.", failureOf(EnvironmentConfig(start = "touch started", stop = "touch stopped", ready = url)))
+        assertEquals("Something already answers at $url. Stop it and run again.", failureOf(EnvironmentConfig(start = "touch started", stop = "touch stopped", ready = listOf(url))))
         assertFalse(dir.resolve("started").exists())
         assertFalse(dir.resolve("stopped").exists())
     }
@@ -73,26 +73,26 @@ class EnvironmentManagerTest {
             server.createContext("/") { dir.resolve("calls").writeText("${++calls}"); it.sendResponseHeaders(if (calls < 3) 503 else 204, -1); it.close() }
             server.start(); servers += server
         }
-        start(EnvironmentConfig(start = "touch started", ready = url))
+        start(EnvironmentConfig(start = "touch started", ready = listOf(url)))
         assertEquals("3", dir.resolve("calls").readText())
         job.join()
     }
 
     @Test fun `too slow is an error, and the environment is stopped`() {
-        val message = failureOf(EnvironmentConfig(start = "echo starting", stop = "touch stopped", ready = freeUrl(), timeout = 1.seconds))
+        val message = failureOf(EnvironmentConfig(start = "echo starting", stop = "touch stopped", ready = listOf(freeUrl()), timeout = 1.seconds))
         assertEquals("The application did not respond within 1s.", message)
         assertTrue(dir.resolve("stopped").exists())
         assertContains(lines, "starting")
     }
 
     @Test fun `a failed start is an error, and the environment is stopped`() {
-        assertEquals("The start command ended with code 7.", failureOf(EnvironmentConfig(start = "exit 7", stop = "touch stopped", ready = freeUrl())))
+        assertEquals("The start command ended with code 7.", failureOf(EnvironmentConfig(start = "exit 7", stop = "touch stopped", ready = listOf(freeUrl()))))
         assertTrue(dir.resolve("stopped").exists())
     }
 
     @Test fun `a start command may keep running and is ended on stop`() = runBlocking {
         val url = freeUrl(); val port = java.net.URI(url).port
-        val started = start(EnvironmentConfig(start = "exec python3 -m http.server $port --bind 127.0.0.1", ready = url))
+        val started = start(EnvironmentConfig(start = "exec python3 -m http.server $port --bind 127.0.0.1", ready = listOf(url)))
         assertEquals(200, HttpProbe().status(url))
         started.stop()
         assertEquals(null, HttpProbe().status(url))
@@ -110,4 +110,26 @@ class EnvironmentManagerTest {
         assertFalse(dir.resolve("stopped").exists())
     }
 
+    @Test fun `waits for the text and for all addresses`() = runBlocking {
+        val port = ServerSocket(0).use { it.localPort }
+        val job = launch(Dispatchers.IO) {
+            while ("starting" !in lines) delay(20)
+            delay(300); dir.resolve("go").writeText("")
+        }
+        val started = start(EnvironmentConfig(start = "echo starting; while ! test -e go; do sleep 0.1; done; python3 -m http.server $port --bind 127.0.0.1 & sleep 1; echo Listening; wait",
+            ready = listOf("tcp://127.0.0.1:$port", "http://127.0.0.1:$port/"), readyText = "Listening"))
+        assertContains(lines, "Listening")
+        started.stop(); job.join()
+    }
+
+    @Test fun `what did not become ready is named`() {
+        assertEquals("\"Started\" did not appear in the output within 1s.", failureOf(EnvironmentConfig(start = "sleep 30", readyText = "Started", timeout = 1.seconds)))
+        val (a, b) = freeUrl() to freeUrl()
+        assertEquals("$a, $b did not respond within 1s.", failureOf(EnvironmentConfig(start = "sleep 30", ready = listOf(a, b), timeout = 1.seconds)))
+    }
+
+    @Test fun `another status can mean ready`() = runBlocking {
+        val port = ServerSocket(0).use { it.localPort }
+        start(EnvironmentConfig(start = "exec python3 -m http.server $port --bind 127.0.0.1", ready = listOf("http://127.0.0.1:$port/none"), readyStatus = 404)).stop()
+    }
 }

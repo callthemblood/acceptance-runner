@@ -118,12 +118,21 @@ object JUnitReport {
 
     /** Playwright's first line names only the check. What was wanted and what was there stand below it. */
     private fun cause(message: String, text: String): String = firstLine(message, text).let { line ->
+        if (line.startsWith("Test timeout of ")) return listOfNotNull(line, waitedFor(text)).joinToString(" ")
         if (!CHECK.containsMatchIn(line)) return line
         fun after(name: String) = Regex("""(?m)^\s*$name(?: \w+)?:\s*(.+)$""").findAll(text).map { it.groupValues[1].trim() }.firstOrNull { !it.startsWith("expect(") }
         val place = after("Locator")?.let(StepText::element)
         val expected = after("Expected"); val actual = after("Received") ?: after("Error")
         if (expected == null && actual == null) line
         else listOfNotNull(place, listOfNotNull(expected?.let { "expected $it" }, actual?.let { "got $it" }).joinToString(", ")).joinToString(": ")
+    }
+
+    /** What a test was doing when its time ran out, and what stood in the way: `tap menu: element is outside of the viewport`. */
+    private fun waitedFor(text: String): String? {
+        val action = Regex("""(?m)^\s*Error: (?:locator|page|frame)\.(\w+):""").find(text)?.groupValues?.get(1) ?: return null
+        val place = Regex("""(?m)^\s*- waiting for (.+)$""").find(text)?.groupValues?.get(1)?.trim()?.let(StepText::element)?.replace(Regex("""^locator\((["'`])(.*)\1\)$"""), "$2") ?: return null
+        val obstacle = Regex("""(?m)^\s*(?:\d+ × )?-?\s*(element is (?:not|outside).*|.+ intercepts pointer events)$""").findAll(text).lastOrNull()?.groupValues?.get(1)
+        return "$action $place: ${obstacle?.trim() ?: if ("locator resolved to" in text) "it did not finish" else "not found"}"
     }
 
     private fun firstLine(message: String, text: String): String {

@@ -11,6 +11,7 @@ export interface ProjectConfig {
   knownFailures: Mark[];
   presets: { name: string }[];
   coverageLinks: { test: string; page: string }[];
+  env?: unknown;
 }
 export interface Mark { test: string; cause?: string; note?: string }
 
@@ -28,6 +29,6 @@ export function readConfig(text: string): ProjectConfig | null {
     repos: record(root.repos) as unknown as ProjectConfig['repos'],
     folders: Object.fromEntries(Object.entries(record(root.folders)).map(([key, f]) => [key, { path: '/', ...f } as Folder])),
     environments: record(root.environments),
-    flakyTests: list(root.flaky_tests), knownFailures: list(root.known_failures), presets: list(root.presets), coverageLinks: list(root.coverage_links),
+    flakyTests: list(root.flaky_tests), knownFailures: list(root.known_failures), presets: list(root.presets), coverageLinks: list(root.coverage_links), env: root.env,
   };
 }

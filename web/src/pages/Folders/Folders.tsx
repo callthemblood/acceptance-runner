@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router';
 import { api } from '../../api/client';
 import type { ConfigFile } from '../../api/types';
 import { ConfigErrors } from '../../components/ConfigErrors';
+import { Commands, VariablesField } from '../../components/settings';
 import { Field, Problem, Select } from '../../components/ui';
 import { readConfig, type ProjectConfig } from '../../config/readConfig';
 import { ErrorList, useDraft } from '../../config/useDraft';
@@ -85,11 +86,11 @@ function Editor({ project, repo, file, config, saved, onFile }: { saved: boolean
   );
 }
 
-const APP = [['build', 'Build command'], ['pages', 'Pages (empty: found by Runner; or lib/features/*)'], ['test_id', 'Attribute that names elements (empty: data-testid)']] as const;
-const TESTS = [['install', 'Install command'], ['run', 'Test command'], ['results', 'Result files'], ['artifacts', 'Screenshots and traces'], ['page_objects', 'Page Objects folder']] as const;
+const APP = [['pages', 'Pages (empty: found by Runner; or lib/features/*)'], ['test_id', 'Attribute that names elements (empty: data-testid)']] as const;
+const TESTS = [['run', 'Test command'], ['results', 'Result files'], ['artifacts', 'Screenshots and traces'], ['page_objects', 'Page Objects folder']] as const;
 
 function Settings({ item, change }: { item: Item; change: (part: Partial<Item>) => void }) {
-  const set = (field: string, value: string) => change({ fields: { ...item.fields, [field]: value } });
+  const set = (field: string, value: unknown) => change({ fields: { ...item.fields, [field]: value } });
   const inputs = (list: readonly (readonly [string, string])[]) => list.map(([field, title]) => (
     <Field key={field} label={title}><input className="mono" value={String(item.fields[field] ?? '')} onChange={(e) => set(field, e.target.value)} /></Field>
   ));
@@ -100,6 +101,7 @@ function Settings({ item, change }: { item: Item; change: (part: Partial<Item>) 
       <Field label="Path"><input className="mono" value={item.path} onChange={(e) => change({ path: e.target.value })} placeholder="test/acceptance" /></Field>
       <Select label="Use as" value={item.use} options={USES} onChange={(use) => change({ use: use as Use })} />
       {item.use === 'app' && <>
+        <Commands label="Build commands, one on a line" value={item.fields.build} onChange={(v) => set('build', v)} />
         {inputs(APP)}
         <Select label="How it starts" value={String(item.fields.start ?? 'environment')} onChange={(v) => set('start', v === 'environment' ? '' : v)}
           options={[{ value: 'environment', label: 'With an environment from Configuration' }, { value: 'by-tests', label: 'The tests start it' }]} />
@@ -107,12 +109,27 @@ function Settings({ item, change }: { item: Item; change: (part: Partial<Item>) 
       {item.use === 'tests' && <>
         <Select label="Framework" value={String(item.fields.framework ?? '')} onChange={(v) => set('framework', v)}
           options={[{ value: '', label: 'Choose…' }, { value: 'playwright', label: 'Playwright' }, { value: 'selenium', label: 'Selenium' }, { value: 'appium', label: 'Appium (phones, emulators, simulators)' }]} />
+        <Commands label="Install commands, one on a line" value={item.fields.install} onChange={(v) => set('install', v)} />
         {inputs(TESTS)}
         {item.fields.framework === 'selenium' && <Field label="Browsers or devices to choose from (separated by commas)"><input value={Array.isArray(item.fields.targets) ? item.fields.targets.join(', ') : String(item.fields.targets ?? '')}
           onChange={(e) => change({ fields: { ...item.fields, targets: e.target.value.trim() === '' ? '' : e.target.value.split(/, ?/) } })} placeholder="Desktop, Pixel 7" /></Field>}
         {item.fields.framework === 'playwright' && <Select label="Traces" value={String(item.fields.trace ?? '')} onChange={(v) => set('trace', v)}
           options={[{ value: '', label: 'As the project sets them' }, { value: 'on', label: 'For every test: shows page loads and requests' }]} />}
       </>}
+      {(item.use === 'app' || item.use === 'tests') && (
+        <details key={item.id} open={['before', 'after', 'timeout', 'env', 'env_file'].some((f) => item.fields[f] !== undefined)}>
+          <summary>More settings</summary>
+          <div className="stack">
+            <VariablesField label="Variables" value={item.fields.env} onChange={(v) => set('env', v)} />
+            <Field label="File with settings on this computer"><input className="mono" value={String(item.fields.env_file ?? '')} onChange={(e) => set('env_file', e.target.value)} placeholder="~/shop-tests.env" /></Field>
+            {item.use === 'tests' && <>
+              <Commands label="Before the tests" value={item.fields.before} onChange={(v) => set('before', v)} />
+              <Commands label="After the tests, always" value={item.fields.after} onChange={(v) => set('after', v)} />
+              <Field label="End the tests after"><input value={String(item.fields.timeout ?? '')} onChange={(e) => set('timeout', e.target.value)} placeholder="30m" /></Field>
+            </>}
+          </div>
+        </details>
+      )}
       {item.use === 'pages' && <p>Each subfolder becomes a page in the coverage matrix.</p>}
       {(item.use === 'part' || item.use === 'skip') && <p>Runner will not build or run this folder on its own.</p>}
       <p className="quiet">Commands run inside this folder, and paths are relative to it.</p>

@@ -3,9 +3,10 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../../api/client';
 import type { ConfigFile } from '../../api/types';
+import { Commands, VariablesField } from '../../components/settings';
 import { Dialog, Field, Problem, Table } from '../../components/ui';
-import { setIn } from '../../config/editYaml';
-import { readConfig, type ProjectConfig } from '../../config/readConfig';
+import { removeIn, setIn } from '../../config/editYaml';
+import { readConfig, type Environment, type ProjectConfig } from '../../config/readConfig';
 import { ErrorList, useDraft, type Draft } from '../../config/useDraft';
 import { useConfig } from '../../project/ProjectContext';
 
@@ -62,12 +63,21 @@ function RemoveProject({ project, name, path }: { project: number; name: string;
   );
 }
 
-const ENVIRONMENT = [['start', 'Start command'], ['stop', 'Stop command'], ['ready', 'Readiness check'], ['timeout', 'Wait at most'], ['url', 'Address']] as const;
+const COMMANDS = [['start', 'Start command'], ['stop', 'Stop command']] as const;
+const ENVIRONMENT = [['ready', 'Readiness check'], ['timeout', 'Wait at most'], ['url', 'Address']] as const;
+const MORE = [['ready_text', 'Ready when the output has this text'], ['ready_status', 'Ready with this status'], ['env_file', 'File with settings on this computer']] as const;
 
 function Form({ config, draft }: { config: ProjectConfig; draft: Draft }) {
   const [adding, setAdding] = useState<'repository' | 'environment' | null>(null);
   const [environment, setEnvironment] = useState('');
   const wrong = (field: string) => draft.errors.some((e) => e.field === field);
+  const variables = (path: string[], value: Record<string, unknown> | null) => draft.change(value ? setIn(draft.text, path, value) : removeIn(draft.text, path));
+  const input = (key: string, env: Environment, [field, title]: readonly [string, string]) => (
+    <Field key={field} label={title}>
+      <input className="mono" aria-label={`${title} of ${key}`} aria-invalid={wrong(`environments.${key}.${field}`)} value={Array.isArray(env[field]) ? env[field].join(', ') : String(env[field] ?? '')}
+        onChange={(e) => draft.change(setIn(draft.text, ['environments', key, field], e.target.value))} />
+    </Field>
+  );
   return (
     <>
       <section className="stack">
@@ -96,17 +106,28 @@ function Form({ config, draft }: { config: ProjectConfig; draft: Draft }) {
           {Object.entries(config.environments).map(([key, env]) => (
             <div key={key} className="side card stack">
               <h2>{key}</h2>
-              {ENVIRONMENT.map(([field, title]) => (
-                <Field key={field} label={title}>
-                  <input className="mono" aria-label={`${title} of ${key}`} aria-invalid={wrong(`environments.${key}.${field}`)} value={String(env[field] ?? '')}
-                    onChange={(e) => draft.change(setIn(draft.text, ['environments', key, field], e.target.value))} />
-                </Field>
+              {COMMANDS.map(([field, title]) => (
+                <Commands key={field} label={title} name={`${title} of ${key}`} value={env[field]} onChange={(v) => draft.change(setIn(draft.text, ['environments', key, field], v))} />
               ))}
+              {ENVIRONMENT.map((f) => input(key, env, f))}
+              <details open={[...MORE.map(([f]) => f), 'env', 'services'].some((f) => env[f] !== undefined)}>
+                <summary>More settings</summary>
+                <div className="stack">
+                  {MORE.map((f) => input(key, env, f))}
+                  <VariablesField label="Variables" name={`Variables of ${key}`} value={env.env} onChange={(v) => variables(['environments', key, 'env'], v)} />
+                  <p className="quiet">{env.services ? `Starts first: ${Object.keys(env.services as object).join(', ')}.` : 'Something else has to start first, such as a database?'} Set up services with “Edit as text”.</p>
+                </div>
+              </details>
               <label className="check"><input type="checkbox" checked={env.confirm === true} onChange={(e) => draft.change(setIn(draft.text, ['environments', key, 'confirm'], e.target.checked))} />Ask before every run</label>
             </div>
           ))}
         </div>
         <div><button type="button" className="secondary" onClick={() => setAdding('environment')}>Add environment</button></div>
+      </section>
+      <section className="stack">
+        <h2>Variables for all commands</h2>
+        <p className="quiet">Folders and environments can change them. Passwords belong in a file on this computer, not here.</p>
+        <VariablesField label="One on a line: NAME=value" name="Variables of the project" value={config.env} onChange={(v) => variables(['env'], v)} />
       </section>
       {adding === 'repository' && <AddRepository taken={Object.keys(config.repos)} onClose={() => setAdding(null)}
         onAdd={(key, repo) => { draft.change(setIn(draft.text, ['repos', key], repo)); setAdding(null); }} />}
