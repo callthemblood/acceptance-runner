@@ -29,7 +29,7 @@ export function Guide() {
             <li>Open a test for its error, screenshot and trace.</li>
             <li><b>Repeat failed</b> runs only the failures, on the same commits.</li>
             <li><b>Check stability</b> runs one test up to 50 times on the same commits, and says whether it is stable, flaky or broken.</li>
-            <li><b>Bug report</b> writes steps, expected and actual result, the failed request, browser and commits. You add the title and the description.</li>
+            <li><b>Bug report</b> writes steps, expected and actual result, the failed request, browser and commits. You add the title and the description. Rounds of one test, and tests that failed on the same request, are one bug. The files are copied or downloaded beside the text.</li>
           </ul></section>
         <section id="marks"><h2>Flaky and known failures</h2>
           <p>Mark a test in a report or on the <Link to="/tests">Tests</Link> page. A marked failure does not fail a run. A known failure can be tied to its error, so that another error of the same test is still new. When a marked test passes five times in a row, Runner suggests to remove the mark.</p></section>

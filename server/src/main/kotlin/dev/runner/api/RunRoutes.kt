@@ -29,6 +29,7 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondFile
+import io.ktor.server.response.respondOutputStream
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
@@ -46,7 +47,10 @@ import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
@@ -97,6 +101,19 @@ fun Route.runRoutes(app: App) {
     get("/runs/{id}/bug-report") {
         val run = run(app)
         call.respond(BugReport.of(app.runs, run, config(app, run), call.request.queryParameters["test"]))
+    }
+    get("/runs/{id}/bug-report.zip") {
+        val run = run(app); val files = folder(app, run).resolve("files")
+        val failures = BugReport.of(app.runs, run, config(app, run), call.request.queryParameters["test"]).failures
+        val kept = failures.flatMapIndexed { i, f ->
+            f.attachments.map { files.resolve(it).normalize() }.filter { it.startsWith(files) && it.isRegularFile() && isBelow(it, files) }
+                .mapIndexed { n, file -> (if (failures.size > 1) "${i + 1}/" else "") + (if (f.attachments.count { it.substringAfterLast('/') == file.name } > 1) "${n + 1}-" else "") + file.name to file }
+        }
+        if (kept.isEmpty()) throw NotFound("Attachment")
+        call.response.header(HttpHeaders.ContentDisposition, ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, "run-${run.id}-attachments.zip").toString())
+        call.respondOutputStream(ContentType.Application.Zip) {
+            ZipOutputStream(this).use { zip -> for ((name, file) in kept) { zip.putNextEntry(ZipEntry(name)); Files.copy(file, zip); zip.closeEntry() } }
+        }
     }
     get("/runs/{id}/changes") { val run = run(app); call.respond(changes(app.runs, app.git, run, config(app, run))) }
     get("/runs/{id}/report.html") {

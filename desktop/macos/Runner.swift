@@ -447,6 +447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             NSPasteboard.general.setString(text, forType: .string)
             return
         }
+        if let addresses = body["copyFiles"] as? [String] { return copyFiles(addresses.compactMap(URL.init(string:)).filter { $0.scheme == "http" && isOwn($0) }) }
         guard let text = body["copyImage"] as? String, let url = URL(string: text), url.scheme == "http", isOwn(url) else { return }
         URLSession.shared.dataTask(with: url) { data, _, _ in
             DispatchQueue.main.async {
@@ -455,6 +456,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 NSPasteboard.general.writeObjects([picture])
             }
         }.resume()
+    }
+
+    /// The files as Finder would copy them, so that they can be pasted into a ticket or a chat.
+    private func copyFiles(_ addresses: [URL]) {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Runner files/\(UUID().uuidString)")
+        Task { @MainActor in
+            do {
+                var files: [URL] = []
+                for (n, address) in addresses.enumerated() {
+                    let (data, response) = try await URLSession.shared.data(from: address)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                    let taken = files.contains { $0.lastPathComponent == address.lastPathComponent }
+                    let file = folder.appending(path: (taken ? "\(n + 1)-" : "") + address.lastPathComponent)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try data.write(to: file)
+                    files.append(file)
+                }
+                guard !files.isEmpty else { return NSSound.beep() }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.writeObjects(files as [NSURL])
+            } catch { NSSound.beep() }
+        }
     }
 
     // Menu

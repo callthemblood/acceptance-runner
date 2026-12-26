@@ -535,4 +535,21 @@ environments:
         assertEquals(listOf("Run", "Commit of e2e", "Commit of web"), report.facts.map { it.name })
         assertEquals(1, BugReport.of(store, run, null, null).failures.size)
     }
+
+    @Test fun `the rounds of one test are one bug`() {
+        e2e.tests(failed("CartTest.pays"), "exit 1")
+        val run = execute(config(run = "sh run.sh {filter}"), create(selection = Selection.Names(listOf("CartTest.pays"), times = 3)))
+        val failure = BugReport.of(store, run, config(), null).failures.single()
+        assertEquals("CartTest.pays" to "The test passes: pays", failure.test to failure.expected)
+        assertEquals("Failed 3 of 3 times on the same commits", failure.facts.single { it.name == "Stability check" }.value)
+        assertEquals(emptyList(), failure.alsoIn)
+    }
+
+    @Test fun `tests that fail on the same request are one bug, other failures are not`() {
+        fun evidence(test: String, id: Int) = "echo '{\"test\":\"$test\",\"evidence\":{\"failedRequests\":[{\"method\":\"POST\",\"url\":\"http://x/api/carts/$id?t=$id\",\"status\":500}]}}' > \"\$RUNNER_EVIDENCE_DIR/$id.json\""
+        e2e.tests(failed("CartTest.adds") + failed("CartTest.pays") + failed("LoginTest.opens") + failed("LoginTest.closes"), evidence("CartTest.adds", 1) + "; " + evidence("CartTest.pays", 2))
+        val failures = BugReport.of(store, execute(config()), config(), null).failures
+        assertEquals(listOf("CartTest.adds", "LoginTest.opens", "LoginTest.closes"), failures.map { it.test })
+        assertEquals(listOf("CartTest.pays"), failures.first().alsoIn)
+    }
 }

@@ -123,6 +123,11 @@ test.describe('one repository and Playwright', () => {
     const report = page.getByRole('document', { name: 'Report' });
     await expect(report).toContainText('Click "water-add"');
     await expect(report).toContainText(/POST .*\/api\/glasses → 500 Internal Server Error/);
+    const files = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Download files' }).click();
+    const zip = readFileSync(await (await files).path(), 'latin1');
+    for (const name of ['test-failed-1.png', 'trace.zip']) expect(zip).toContain(name);
+    expect(zip).not.toContain('error-context.md');
     await page.getByRole('button', { name: 'Close' }).click();
     await expect(page.getByRole('table', { name: 'Code changes' })).toContainText('Break the server');
 
@@ -139,6 +144,12 @@ test.describe('one repository and Playwright', () => {
     await page.getByRole('link', { name: 'Tests', exact: true }).click();
     await page.getByLabel(/^Check the stability of water.spec.ts › reaches the goal/).selectOption({ label: 'Run 5 times' });
     await expect(page.getByText('Broken: failed 5 of 5 times on the same commits.')).toBeVisible({ timeout: LONG });
+    // Five rounds are one bug.
+    await page.getByRole('button', { name: 'Bug report' }).first().click();
+    const report = page.getByRole('document', { name: 'Report' });
+    await expect(report.getByRole('heading', { name: 'Steps to reproduce' })).toHaveCount(1);
+    await expect(report).toContainText('Failed 5 of 5 times on the same commits');
+    await expect(report.getByRole('img')).toHaveCount(1);
   });
 
   test('only the failed test runs again, and a mark makes it a known failure', async ({ page }) => {

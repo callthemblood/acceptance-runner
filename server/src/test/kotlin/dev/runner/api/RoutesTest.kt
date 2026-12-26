@@ -6,6 +6,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.nio.file.Files
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -187,6 +188,13 @@ class RoutesTest : ApiTest() {
         val report = get("/runs/$id/bug-report?test=A.y")
         assertEquals("Boom", report["failures"].jsonArray.single().jsonObject.getValue("cause").jsonPrimitive.content)
         assertEquals(404, get("/runs/$id/bug-report?test=A.x").status)
+        app.runs.forgetAttachments(id.toLong())
+        assertEquals(404, get("/runs/$id/bug-report.zip?test=A.y").status)
+        val shot = "0/shot.png"
+        home.resolve("runs/$id/files/$shot").let { Files.createDirectories(it.parent); Files.write(it, byteArrayOf(1, 2, 3)) }
+        app.runs.saveResults(id.toLong(), app.runs.results(id.toLong()).map { if (it.result.name == "A.y") it.copy(result = it.result.copy(attachments = listOf(shot, "0/../../run.log"))) else it })
+        val zip = call("GET", "/api/runs/$id/bug-report.zip?test=A.y")
+        assertEquals(200, zip.status); assertContains(zip.text, "shot.png"); assertFalse("run.log" in zip.text)
         file.writeText(file.readText() + "known_failures: [{ test: A.y }]\n")
         assertEquals("PASSED", post("/runs/$id/relabel").string("status"))
         assertEquals(404, post("/runs/$id/trace", """{ "path": "../tests.log" }""").status)

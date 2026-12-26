@@ -93,6 +93,8 @@ export interface FailureReport {
   steps: string[]; stepsFrom: 'trace' | 'test' | 'code' | null;
   expected: string; actual: string; cause: string; details: string | null;
   requests: FailedRequest[]; console: string[]; facts: Fact[]; attachments: string[];
+  /** Other tests that failed for the same reason. */
+  alsoIn: string[];
 }
 export interface BugReport { run: number; facts: Fact[]; failures: FailureReport[] }
 
