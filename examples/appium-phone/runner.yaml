@@ -1,0 +1,12 @@
+# {repos} is the folder with the repositories. examples/prepare.sh fills it in.
+project: Demo phone
+repos:
+  phone-tests: { url: "{repos}/phone-tests", branch: main }
+folders:
+  phone:
+    repo: phone-tests
+    path: /
+    use: tests
+    framework: appium
+    run: ./gradlew test --tests {filter}
+    artifacts: build/screenshots

@@ -1,0 +1,13 @@
+.superpowers/
+node_modules/
+dist/
+build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+.DS_Store
+.env
+.env.*
+test-results/
+playwright-report/

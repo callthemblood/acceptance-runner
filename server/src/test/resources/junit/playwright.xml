@@ -1,0 +1,39 @@
+<testsuites id="" name="" tests="5" failures="2" skipped="1" errors="0" time="3.1">
+<testsuite name="cart.spec.ts" timestamp="2026-12-01T10:00:00.000Z" hostname="desktop" tests="3" failures="1" skipped="1" time="1.4" errors="0">
+<testcase name="Cart › adds (1)" classname="cart.spec.ts" time="0.979">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|../test-results/cart-adds/test-failed-1.png]]
+
+[[ATTACHMENT|../test-results/cart-adds/trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toHaveText(expected) failed" type="expect.toHaveText">
+<![CDATA[  [desktop] › cart.spec.ts:3:3 › Cart › adds (1) ───────
+
+    Error: expect(locator).toHaveText(expected) failed
+]]>
+</failure>
+</testcase>
+<testcase name="Cart › opens" classname="cart.spec.ts" time="0.001">
+</testcase>
+<testcase name="Cart › later" classname="cart.spec.ts" time="0">
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+<testsuite name="cart.spec.ts" timestamp="2026-12-01T10:00:00.000Z" hostname="phone" tests="1" failures="0" skipped="0" time="0.2" errors="0">
+<testcase name="Cart › opens" classname="cart.spec.ts" time="0.002">
+</testcase>
+</testsuite>
+<testsuite name="old.spec.ts" timestamp="2026-12-01T10:00:00.000Z" hostname="desktop" tests="1" failures="1" skipped="0" time="0.2" errors="0">
+<testcase name="shows the total" classname="old.spec.ts" time="0.2">
+<failure message="old.spec.ts:9:1 shows the total" type="FAILURE">
+<![CDATA[  old.spec.ts:9:1 › shows the total ───────
+
+    TimeoutError: locator.click: Timeout 100ms exceeded.
+]]>
+</failure>
+</testcase>
+</testsuite>
+</testsuites>
