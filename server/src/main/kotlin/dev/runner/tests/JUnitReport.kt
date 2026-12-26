@@ -42,7 +42,11 @@ object JUnitReport {
 
     /** [withProject]: name the Playwright project also when all results are from one, because it was chosen for this run. */
     fun read(files: List<Path>, withProject: Boolean = false): List<TestResult> {
-        val found = files.flatMap(::readFile)
+        return named(files.flatMap(::readFile), withProject)
+    }
+
+    /** Names with the project where it tells tests apart, and with a number where names repeat. */
+    fun named(found: List<Pair<String?, TestResult>>, withProject: Boolean): List<TestResult> {
         val named = withProject || found.mapNotNull { it.first }.distinct().size > 1
         val seen = mutableMapOf<String, Int>()
         return found.map { (project, result) ->
@@ -113,6 +117,8 @@ object JUnitReport {
         val lines = text.substringBefore("\n    attachment #1").lines().map { it.replace(Regex(" ?─{3,}$"), "").trimEnd() }
         return lines.drop(if (lines.first().contains(" › ")) 1 else 0).joinToString("\n").trimIndent().trim('\n')
     }
+
+    fun causeOf(text: String): String = cause("", text)
 
     private val CHECK = Regex("""expect\((?:locator|page|received)\)\.(?:not\.)?\w+\([^)]*\)(?: failed)?$""")
 

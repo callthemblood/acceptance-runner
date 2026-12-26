@@ -27,6 +27,7 @@ export function Guide() {
           <ul>
             <li>Failures with the same cause are counted together. Press a cause to see only its tests.</li>
             <li>Open a test for its error, screenshot and trace.</li>
+            <li><b>Everything is red?</b> In New run choose “Stop after 5 failures”. The log says why a Playwright test failed right after it, and a stopped run keeps these reasons.</li>
             <li><b>Repeat failed</b> runs only the failures, on the same commits.</li>
             <li><b>Check stability</b> runs one test up to 50 times on the same commits, and says whether it is stable, flaky or broken.</li>
             <li><b>Bug report</b> writes steps, expected and actual result, the failed request, browser and commits. You add the title and the description. Rounds of one test, and tests that failed on the same request, are one bug. The files are copied or downloaded beside the text.</li>

@@ -6,6 +6,7 @@ import dev.runner.process.ProcessRunner
 import dev.runner.process.RunningProcess
 import dev.runner.process.SecretMask
 import dev.runner.process.awaitOrStop
+import dev.runner.tests.ErrorLine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -30,14 +31,15 @@ class EnvironmentManager(private val processes: ProcessRunner, private val http:
         compose: ComposeProject?, env: EnvironmentConfig, dir: Path, variables: Map<String, String>, mask: SecretMask, onLine: (String) -> Unit,
     ): StartedEnvironment {
         val command = env.start ?: return object : StartedEnvironment { override suspend fun stop() = Unit }
+        val error = ErrorLine()
         val said = AtomicBoolean(env.readyText == null)
-        val shell = Shell(dir, variables, mask) { line -> if (env.readyText != null && env.readyText in line) said.set(true); onLine(line) }
+        val shell = Shell(dir, variables, mask) { line -> error.read(line); if (env.readyText != null && env.readyText in line) said.set(true); onLine(line) }
         env.ready.forEach { if (http.status(it) != null) throw EnvironmentException("Something already answers at $it. Stop it and run again.") }
 
         val started = Started(env, shell, compose)
         try {
             val process = shell.start(command).also { started.process = it }
-            awaitReady(env, process, said::get)
+            awaitReady(env, process, said::get, error)
         } catch (e: Throwable) {
             started.stop()
             throw e
@@ -50,12 +52,12 @@ class EnvironmentManager(private val processes: ProcessRunner, private val http:
         if (env.start != null && env.stop != null) Shell(dir, variables, SecretMask(emptyList())) {}.finish(env.stop, STOP_LIMIT)
     }
 
-    private suspend fun awaitReady(env: EnvironmentConfig, process: RunningProcess, said: () -> Boolean) {
+    private suspend fun awaitReady(env: EnvironmentConfig, process: RunningProcess, said: () -> Boolean, error: ErrorLine) {
         val waiting = env.ready.toMutableList()
         val inTime = withTimeoutOrNull(env.timeout) {
-            if (env.ready.isEmpty() && env.readyText == null) checkCode(process.await())
+            if (env.ready.isEmpty() && env.readyText == null) checkCode(process.await(), error)
             else while (true) {
-                if (!process.isAlive) checkCode(process.await())
+                if (!process.isAlive) checkCode(process.await(), error)
                 for (url in waiting.toList()) http.status(url)?.let { if (if (env.readyStatus == null) it in 200..299 else url.startsWith("tcp:") || it == env.readyStatus) waiting -= url }
                 if (waiting.isEmpty() && said()) break
                 delay(300.milliseconds)
@@ -72,7 +74,7 @@ class EnvironmentManager(private val processes: ProcessRunner, private val http:
         )
     }
 
-    private fun checkCode(code: Int) { if (code != 0) throw EnvironmentException("The start command ended with code $code.") }
+    private fun checkCode(code: Int, error: ErrorLine) { if (code != 0) throw EnvironmentException("The start command ended with code $code." + error.text?.let { " $it" }.orEmpty()) }
 
     private inner class Shell(private val dir: Path, val variables: Map<String, String>, private val mask: SecretMask, private val onLine: (String) -> Unit) {
         fun log(line: String) = onLine(line)

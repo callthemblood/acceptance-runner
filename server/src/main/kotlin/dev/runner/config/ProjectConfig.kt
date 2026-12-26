@@ -36,6 +36,8 @@ data class FolderConfig(
     val after: String? = null,
     /** The tests are ended after this time. Without it only Stop ends them. */
     val timeout: Duration? = null,
+    /** What New run suggests: end the tests after this many failures. */
+    val maxFailures: Int? = null,
     val env: Map<String, String> = emptyMap(),
     val envFile: String? = null,
     val secrets: List<String> = emptyList(),
@@ -76,6 +78,7 @@ data class Preset(
     val schedule: LocalTime? = null,
     val days: Set<DayOfWeek> = DayOfWeek.entries.toSet(),
     val target: String? = null,
+    val maxFailures: Int? = null,
 )
 
 data class ProjectConfig(

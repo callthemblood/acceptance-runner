@@ -17,7 +17,7 @@ data class TestCommand(val command: String, val env: Map<String, String>, val re
 /** Knows how to choose tests and where a framework leaves its JUnit XML. */
 interface TestFramework {
     /** [target]: what to test on, where the framework itself can choose it. */
-    fun command(folder: FolderConfig, selection: Selection, reportDir: Path, target: String? = null): TestCommand
+    fun command(folder: FolderConfig, selection: Selection, reportDir: Path, target: String? = null, maxFailures: Int? = null): TestCommand
 }
 
 fun frameworkOf(id: String): TestFramework = when (id) {
@@ -42,7 +42,7 @@ private object Selenium : TestFramework {
     /** An option in front, then the word with the filter: `--tests {filter}` or `-Dtest={filter}`. */
     private val FILTER = Regex("""(?:(-\S+)\s+)?(\S*)\{filter}(\S*)""")
 
-    override fun command(folder: FolderConfig, selection: Selection, reportDir: Path, target: String?): TestCommand {
+    override fun command(folder: FolderConfig, selection: Selection, reportDir: Path, target: String?, maxFailures: Int?): TestCommand {
         val run = folder.run.orEmpty()
         val command = when (selection) {
             Selection.All -> FILTER.replace(run) { if (it.isAlone()) "" else it.groupValues[1] }.replace(Regex(" {2,}"), " ").trim()
@@ -80,19 +80,20 @@ private object Playwright : TestFramework {
     private val PROJECT = Regex("""^\[[^]]*]$""")
 
     /** With CI set, the usual configuration starts its own web server and never tests one that already runs on the port. */
-    override fun command(folder: FolderConfig, selection: Selection, reportDir: Path, target: String?): TestCommand {
+    override fun command(folder: FolderConfig, selection: Selection, reportDir: Path, target: String?, maxFailures: Int?): TestCommand {
         val run = folder.run.orEmpty()
         val report = reportDir.resolve("junit.xml").toString()
         val command = buildString {
             append(run)
             if (Regex("""^npm\s""").containsMatchIn(run) && !Regex("""\s--(\s|$)""").containsMatchIn(run)) append(" --")
-            append(" --reporter=list,junit")
+            append(" --reporter=list,junit,").append(quoted(LiveResults.reporter(reportDir).toString()))
+            if (maxFailures != null) append(" --max-failures=$maxFailures")
             if (folder.traceAlways) append(" --trace=on")
             if (target != null) append(" --project=").append(quoted(target))
             if (selection is Selection.Names && selection.times > 1) append(" --repeat-each=${selection.times} --retries=0")
             if (selection is Selection.Names) append(" --grep ").append(quoted("(^| )(" + selection.names.map(::pattern).distinct().joinToString("|") + ")(?= @|$)"))
         }
-        return TestCommand(command, mapOf("PLAYWRIGHT_JUNIT_OUTPUT_FILE" to report), report, defaults = mapOf("CI" to "1"))
+        return TestCommand(command, mapOf("PLAYWRIGHT_JUNIT_OUTPUT_FILE" to report, "RUNNER_RESULTS_FILE" to LiveResults.file(reportDir).toString()), report, defaults = mapOf("CI" to "1"))
     }
 
     /** Playwright matches project, file and titles joined with spaces. All of them are given, so that `adds` does not find `adds twice`. */

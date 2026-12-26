@@ -16,6 +16,6 @@ fun relabel(store: RunStore, run: Run, config: ProjectConfig): Run {
     // A stopped or broken run stays what it was. Its tests did not get to say how it ended.
     if (code == null || (run.status != RunStatus.PASSED && run.status != RunStatus.FAILED && run.expectedTests == null)) return run
     if (run.status == RunStatus.STOPPED || run.status == RunStatus.INTERRUPTED) return run
-    val (status, reason) = Verdict.of(code, labeled, run.expectedTests, store.fewerThanBefore(run, code, labeled.size))
+    val (status, reason) = Verdict.of(code, labeled, run.expectedTests, store.fewerThanBefore(run, code, labeled.size), run.reachedLimit(labeled, config.folders[run.testsFolder]?.framework))
     return run.copy(status = status, reason = reason).also(store::update)
 }

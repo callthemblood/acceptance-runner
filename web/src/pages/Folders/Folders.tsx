@@ -117,7 +117,7 @@ function Settings({ item, change }: { item: Item; change: (part: Partial<Item>) 
           options={[{ value: '', label: 'As the project sets them' }, { value: 'on', label: 'For every test: shows page loads and requests' }]} />}
       </>}
       {(item.use === 'app' || item.use === 'tests') && (
-        <details key={item.id} open={['before', 'after', 'timeout', 'env', 'env_file'].some((f) => item.fields[f] !== undefined)}>
+        <details key={item.id} open={['before', 'after', 'timeout', 'max_failures', 'env', 'env_file'].some((f) => item.fields[f] !== undefined)}>
           <summary>More settings</summary>
           <div className="stack">
             <VariablesField label="Variables" value={item.fields.env} onChange={(v) => set('env', v)} />
@@ -126,6 +126,7 @@ function Settings({ item, change }: { item: Item; change: (part: Partial<Item>) 
               <Commands label="Before the tests" value={item.fields.before} onChange={(v) => set('before', v)} />
               <Commands label="After the tests, always" value={item.fields.after} onChange={(v) => set('after', v)} />
               <Field label="End the tests after"><input value={String(item.fields.timeout ?? '')} onChange={(e) => set('timeout', e.target.value)} placeholder="30m" /></Field>
+              <Field label="Stop after this many failures (New run suggests it)"><input inputMode="numeric" value={String(item.fields.max_failures ?? '')} onChange={(e) => set('max_failures', /^\d+$/.test(e.target.value) ? Number(e.target.value) : e.target.value)} placeholder="5" /></Field>
             </>}
           </div>
         </details>

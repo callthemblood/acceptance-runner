@@ -85,6 +85,7 @@ folders:
     before: ./seed.sh              # after the application is ready
     after: ./clean.sh              # always, also after a failure
     timeout: 30m                   # end the tests after this time
+    max_failures: 5                # what New run suggests
 environments:
   local:
     folder: app
@@ -133,6 +134,10 @@ install:
 **Marks.** The Tests page lists every test with its last runs. Mark one as flaky or as a known failure there or in a report, or choose several and run only those. With `cause`, a known failure counts only while its error starts with that text. Another error is New.
 
 **Runs that did not finish** are never green. When fewer tests ran than expected, the report says how many. Runner compares with the last run of the same test code, or with what Playwright says. After a change of the test code a drop is only mentioned, because tests may have been removed.
+
+**Stopping early.** In New run choose to stop after 1, 5 or 10 failures, when a red run is not worth waiting for. `max_failures` on the tests folder sets another suggestion, and on a saved run its own limit. Playwright stops by itself. For Selenium and Appium, Runner ends the tests when that many failures are in the report files, which appear class by class. Such a run is never green and is not compared with complete ones.
+
+**Stopped runs keep their failures.** For Playwright, Runner adds a small reporter of its own that writes the reason of each failure into the log and the report as soon as a test ends. Playwright itself tells the reasons only at the very end.
 
 **Saved runs** start with one click from New run, or by themselves at `schedule`, in the time of this computer. Runner has to be open. A start missed by up to 12 hours is made up for. Environments with `confirm: true` cannot be scheduled.
 

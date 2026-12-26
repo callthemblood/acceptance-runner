@@ -194,7 +194,7 @@ class ConfigParserTest {
             env: { TZ: UTC, PORT: 8080, EMPTY: }
             folders:
               api: { repo: r, use: app, build: [npm ci, "test -f x || make"] }
-              t: { repo: r, use: tests, framework: playwright, run: x, before: ./seed.sh, after: ./clean.sh, timeout: 20m, env: { LOCALE: pl } }
+              t: { repo: r, use: tests, framework: playwright, run: x, before: ./seed.sh, after: ./clean.sh, timeout: 20m, max_failures: 5, env: { LOCALE: pl } }
             environments:
               local:
                 start: up
@@ -206,7 +206,7 @@ class ConfigParserTest {
         assertEquals(mapOf("TZ" to "UTC", "PORT" to "8080", "EMPTY" to ""), config.env)
         assertEquals("npm ci && { test -f x || make\n}", config.folders.getValue("api").build)
         val tests = config.folders.getValue("t")
-        assertEquals(listOf("./seed.sh", "./clean.sh", "20m", "pl"), listOf(tests.before, tests.after, "${tests.timeout}", tests.env["LOCALE"]))
+        assertEquals(listOf("./seed.sh", "./clean.sh", "20m", "5", "pl"), listOf(tests.before, tests.after, "${tests.timeout}", "${tests.maxFailures}", tests.env["LOCALE"]))
         val local = config.environments.getValue("local")
         assertEquals(listOf("http://localhost:1/a", "tcp://localhost:5432"), local.ready)
         assertEquals(Triple("Started", 401, "mailpit"), Triple(local.readyText, local.readyStatus, local.services.getValue("mail").start))

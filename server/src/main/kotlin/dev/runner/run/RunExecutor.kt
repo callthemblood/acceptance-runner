@@ -26,8 +26,10 @@ import dev.runner.process.SecretMask
 import dev.runner.process.awaitOrStop
 import dev.runner.store.RunStore
 import dev.runner.store.delete
+import dev.runner.tests.ErrorLine
 import dev.runner.tests.JUnitReport
 import dev.runner.tests.ListProgress
+import dev.runner.tests.LiveResults
 import dev.runner.tests.ReportException
 import dev.runner.tests.Selection
 import dev.runner.tests.TestCommand
@@ -118,6 +120,7 @@ class RunExecutor(
         private val started = mutableListOf<StartedEnvironment>()
         /** What the tests' own web server said when it did not start. */
         private var webServer: String? = null
+        private val error = ErrorLine()
         /** Follows Playwright's lines. Null for other frameworks and before the tests. */
         private var list: ListProgress? = null
         private var begun: Begun? = null
@@ -180,7 +183,8 @@ class RunExecutor(
             }
 
             val reportDir = output.resolve("report").createDirectories()
-            val command = frameworkOf(tests.framework!!).command(tests, run.selection, reportDir, run.target)
+            val command = frameworkOf(tests.framework!!).command(tests, run.selection, reportDir, run.target, run.maxFailures)
+            if (tests.framework == "playwright") LiveResults.install(reportDir)
             val dir = directory(run.testsFolder)
             // Reports that came with the repository say nothing about this run.
             val before = findFiles(dir, command.resultsGlob).associateWith { it.getLastModifiedTime() }
@@ -213,13 +217,13 @@ class RunExecutor(
                 if (reports().any { JUnitReport.isOlderThan(it, testsStart) }) {
                     throw RunFailed(CACHED)
                 }
-                val read = rounds.toList().ifEmpty { JUnitReport.read(reports(), withProject) }.ifEmpty { listed(dir) }
+                val read = rounds.toList().ifEmpty { JUnitReport.read(reports(), withProject) }.ifEmpty { listed(dir, reportDir) }
                 results = save(finished(read), begun!!)
                 run = run.copy(expectedTests = expectedTests(read.size, results))
             }
             if (run.times > 1 && results.isNotEmpty()) return Verdict.ofStability(results, run.times)
             webServer?.takeIf { results.isEmpty() && code != 0 }?.let { return Verdict(RunStatus.ERROR, "The web server that the tests start did not answer: $it If the application needs a build first, add it to the install command.") }
-            return Verdict.of(code, results, run.expectedTests, store.fewerThanBefore(run, code, results.size))
+            return Verdict.of(code, results, run.expectedTests, store.fewerThanBefore(run, code, results.size), run.reachedLimit(results, tests.framework), error.text)
         }
 
         private suspend fun prepareDevice(tests: FolderConfig) {
@@ -250,8 +254,9 @@ class RunExecutor(
             return read.isNotEmpty()
         }
 
-        /** What Playwright's lines said. They name files from the folder of the configuration, reports from the folder with the tests. */
-        private fun listed(dir: Path): List<TestResult> {
+        /** What is known of the tests when there is no report: what Runner's reporter wrote, or else what Playwright's lines said. They name files from the folder of the configuration, reports from the folder with the tests. */
+        private fun listed(dir: Path, reportDir: Path): List<TestResult> {
+            LiveResults.read(reportDir, withProject).ifEmpty { null }?.let { return it }
             val config = dir.toFile().listFiles().orEmpty().firstOrNull { Regex("""playwright\.config\.[cm]?[jt]s""").matches(it.name) }?.readText().orEmpty()
             val testDir = Regex("""\btestDir\s*:\s*['"](?:\./)?([^'"]+?)/?['"]""").find(config)?.groupValues?.get(1)?.takeIf { it != "." }
             return list?.results(testDir?.let { "$it/" }.orEmpty(), withProject).orEmpty()
@@ -286,7 +291,7 @@ class RunExecutor(
             val begun = begun ?: return
             try {
                 val read = rounds.toList().ifEmpty { begun.reports().flatMap { file -> runCatching { JUnitReport.read(listOf(file), withProject) }.getOrDefault(emptyList()) } }
-                    .ifEmpty { listed(begun.dir) }
+                    .ifEmpty { listed(begun.dir, begun.reportDir) }
                 val finished = finished(read)
                 if (finished.isEmpty()) return
                 save(finished, begun)
@@ -301,7 +306,7 @@ class RunExecutor(
             val evidence = if (rounds.isNotEmpty()) roundEvidence else extras(read, begun)
             store.saveEvidence(run.id, evidence.mapKeys { mask.apply(it.key) })
             // The files are as the tests wrote them, and may hold secrets.
-            delete(begun.reportDir.resolve(EVIDENCE))
+            delete(begun.reportDir.resolve(EVIDENCE)); LiveResults.file(begun.reportDir).deleteIfExists()
             val results = (if (rounds.isNotEmpty()) read else keepAttachments(read, begun.tests, begun.dir, begun.reportDir)).map(::masked)
             if (run.times > 1) {
                 // The same test on the same commits, now green and now red, is flaky by definition.
@@ -429,8 +434,9 @@ class RunExecutor(
 
         private suspend fun command(name: String, command: String, folder: String, source: String) {
             log.write(source, "$ ${mask.apply(command)}")
-            val code = processes.start(CommandSpec(command, directory(folder), variables(folders.getValue(folder))), mask) { log.write(source, it) }.awaitOrStop()
-            if (code != 0) throw RunFailed("The $name ended with code $code.")
+            val error = ErrorLine()
+            val code = processes.start(CommandSpec(command, directory(folder), variables(folders.getValue(folder))), mask) { log.write(source, it); error.read(it) }.awaitOrStop()
+            if (code != 0) throw RunFailed("The $name ended with code $code." + error.text?.let { " $it" }.orEmpty())
         }
 
         /** Never fails the run: the results are there already. */
@@ -455,13 +461,21 @@ class RunExecutor(
             log.write(TESTS_LOG, "$ ${mask.apply(command.command)}")
             val process = processes.start(CommandSpec(command.command, directory(run.testsFolder), command.defaults + variables(tests) + command.env + ("RUNNER_EVIDENCE_DIR" to output.resolve("report/$EVIDENCE").createDirectories().toString())), mask) { line ->
                 log.write(TESTS_LOG, line)
+                error.read(line)
                 if ("config.webServer" in line) webServer = line.trim().removePrefix("Error: ").trimEnd('.') + "."
                 list?.read(line)?.let(::show)
             }
+            var limited = false
             // Other frameworks write a report file for each class as soon as it is done.
             val watcher = if (list == null) launch {
                 val watch = ReportWatch(reports)
-                while (true) { delay(1.seconds); watch.changed()?.let(::show) }
+                while (true) {
+                    delay(1.seconds)
+                    val counts = watch.changed() ?: continue
+                    show(counts)
+                    // Playwright counts by itself.
+                    if (run.maxFailures?.let { counts.failed >= it } == true) { limited = true; log.write(TESTS_LOG, "Ended by Runner after ${counts.failed} failures."); process.stop() }
+                }
             } else null
             val code = if (tests.timeout == null) process.awaitOrStop() else withTimeoutOrNull(tests.timeout) { process.awaitOrStop() }
             if (code == null) {
@@ -470,7 +484,7 @@ class RunExecutor(
             }
             watcher?.cancelAndJoin()
             if (list == null) ReportWatch(reports).changed()?.let(::show)
-            code
+            if (limited) 1 else code
         }
 
         // Results

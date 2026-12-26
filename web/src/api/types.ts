@@ -29,6 +29,8 @@ export interface RunRequest {
   environment: string | null;
   selection: Selection;
   target: string | null;
+  /** End the tests after this many failures, null for all tests. */
+  maxFailures: number | null;
   confirmed: boolean;
 }
 export type FailureKind = 'NETWORK' | 'ELEMENT' | 'TIMEOUT' | 'ASSERTION' | 'BROWSER' | 'OTHER';
@@ -58,6 +60,7 @@ export interface Run {
   target: string | null;
   /** How often each chosen test ran. More than once is a check of stability. */
   times: number;
+  maxFailures: number | null;
 }
 export interface TestResult {
   name: string;

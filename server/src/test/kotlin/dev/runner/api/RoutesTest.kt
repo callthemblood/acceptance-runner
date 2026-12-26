@@ -113,7 +113,7 @@ class RoutesTest : ApiTest() {
         val id = finishedRun()
         val run = get("/runs/$id")
         assertEquals("FAILED", run.string("status")); assertEquals("""{"passed":1,"new":1,"known":0,"flaky":0,"skipped":0}""", run["counts"].toString())
-        assertEquals(setOf("id", "projectId", "status", "reason", "testsFolder", "environment", "refs", "stages", "counts", "createdAt", "finishedAt", "chosenTests", "expectedTests", "origin", "averageSeconds", "target", "times"), run.obj.keys)
+        assertEquals(setOf("id", "projectId", "status", "reason", "testsFolder", "environment", "refs", "stages", "counts", "createdAt", "finishedAt", "chosenTests", "expectedTests", "origin", "averageSeconds", "target", "times", "maxFailures"), run.obj.keys)
         assertEquals(JsonNull, run["environment"])
         assertEquals(listOf(run.json), get("/runs?project=1&tests=e2e&branch=main&days=7").json.jsonArray.toList())
         assertEquals(emptyList(), get("/runs?branch=other").list)

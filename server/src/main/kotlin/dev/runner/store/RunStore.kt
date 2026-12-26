@@ -36,11 +36,11 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
             projectId = request.projectId, testsFolder = request.testsFolder, environment = request.environment, selection = request.selection,
             refs = request.refs.toSortedMap().map { (folder, branch) -> FolderRef(folder, branch, request.commits[folder]) },
             status = RunStatus.QUEUED, reason = null, stages = Stage.entries.map { StageState(it, StageStatus.WAITING) },
-            createdAt = clock().truncatedTo(ChronoUnit.MILLIS), finishedAt = null, origin = request.origin, target = request.target,
+            createdAt = clock().truncatedTo(ChronoUnit.MILLIS), finishedAt = null, origin = request.origin, target = request.target, maxFailures = request.maxFailures,
         )
         db.update(
-            "INSERT INTO runs (id, project_id, status, tests_folder, environment, selection, stages, created_at, origin, target) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            run.id, run.projectId, run.status.name, run.testsFolder, run.environment, Json.encodeToString(run.selection), Json.encodeToString(run.stages), run.createdAt.toEpochMilli(), run.origin, run.target,
+            "INSERT INTO runs (id, project_id, status, tests_folder, environment, selection, stages, created_at, origin, target, max_failures) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            run.id, run.projectId, run.status.name, run.testsFolder, run.environment, Json.encodeToString(run.selection), Json.encodeToString(run.stages), run.createdAt.toEpochMilli(), run.origin, run.target, run.maxFailures,
         )
         saveRefs(run)
         run
@@ -146,7 +146,8 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
     /** The last run before [run] that ran everything to its end with the same tests folder and environment, and with [sameTests] also with the same test code. */
     fun lastComplete(run: Run, sameTests: Boolean = false): Run? = list(RunFilter(project = run.projectId, tests = run.testsFolder)).firstOrNull {
         fun code(of: Run) = of.refs.firstOrNull { ref -> ref.folder == run.testsFolder }?.sha
-        it.id < run.id && it.environment == run.environment && it.target == run.target && (!sameTests || code(it) == code(run)) && it.selection is Selection.All && it.expectedTests == null && (it.status == RunStatus.PASSED || it.status == RunStatus.FAILED)
+        it.id < run.id && it.environment == run.environment && it.target == run.target && (!sameTests || code(it) == code(run)) && it.selection is Selection.All && it.expectedTests == null && (it.status == RunStatus.PASSED || it.status == RunStatus.FAILED) &&
+            (it.maxFailures == null || outcomes(it.id).count { r -> r.status == TestStatus.FAILED } < it.maxFailures)
     }
 
     /** The last run before [run] in which everything passed, on the same environment and device. */
@@ -200,5 +201,6 @@ class RunStore(private val db: Database, private val clock: () -> Instant = Inst
         reason = row.getString("reason"), stages = Json.decodeFromString(row.getString("stages")), createdAt = Instant.ofEpochMilli(row.getLong("created_at")),
         finishedAt = row.getLong("finished_at").takeIf { !row.wasNull() }?.let(Instant::ofEpochMilli),
         exitCode = row.getInt("exit_code").takeIf { !row.wasNull() }, expectedTests = row.getInt("expected_tests").takeIf { !row.wasNull() }, origin = row.getString("origin"), target = row.getString("target"),
+        maxFailures = row.getInt("max_failures").takeIf { !row.wasNull() },
     )
 }

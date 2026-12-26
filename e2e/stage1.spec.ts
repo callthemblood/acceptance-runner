@@ -139,6 +139,17 @@ test.describe('one repository and Playwright', () => {
     expect(html).toContain('data:image/png;base64');
   });
 
+  test('a red run ends early, and the log says why at once', async ({ page }) => {
+    await openProject(page, 'Water', file);
+    await page.getByRole('link', { name: 'New run' }).click();
+    await page.getByRole('combobox', { name: 'Branch of tracker', exact: true }).selectOption('broken');
+    await page.getByLabel('When tests fail').selectOption('Stop after the first failure');
+    await startRun(page);
+    await expect(page.getByText(/^1 new failure\./)).toBeVisible({ timeout: LONG });
+    await page.getByRole('tab', { name: 'Log' }).click();
+    await expect(page.getByText(/↳ .*Expected "2 to go", received "Could not save"/)).toBeVisible();
+  });
+
   test('a test that always fails is broken, not flaky', async ({ page }) => {
     await openProject(page, 'Water', file);
     await page.getByRole('link', { name: 'Tests', exact: true }).click();
@@ -155,7 +166,7 @@ test.describe('one repository and Playwright', () => {
   test('only the failed test runs again, and a mark makes it a known failure', async ({ page }) => {
     await openProject(page, 'Water', file);
     await page.getByRole('link', { name: 'History' }).click();
-    await page.getByRole('table', { name: 'Runs' }).getByRole('row', { name: /3 of 4 passed/ }).getByRole('link', { name: /^Report of run/ }).click();
+    await page.getByRole('table', { name: 'Runs' }).getByRole('row', { name: /3 of 4 passed/ }).getByRole('link', { name: /^Report of run/ }).first().click();
     await page.getByRole('button', { name: 'Repeat 1 failed' }).click();
     await expect(page.getByLabel('Results')).toContainText('New failures1', { timeout: LONG });
     await expect(page.getByLabel('Results')).toContainText('Passed0of 1');

@@ -599,4 +599,43 @@ environments:
         e2e.tests(null, "echo 'Error: Timed out waiting 60000ms from config.webServer.'; exit 1")
         assertEquals("The web server that the tests start did not answer: Timed out waiting 60000ms from config.webServer. If the application needs a build first, add it to the install command.", execute(config()).reason)
     }
+
+    private fun playwright(e2e: String = "", run: String = "sh run.sh") = parse(configText(config = "results: results/*.xml", run = run, e2e = e2e).replace("selenium", "playwright"))
+
+    @Test fun `a stopped run says why its tests failed`() {
+        e2e.commit("run.sh" to """
+            printf '%s\n' '{"id":"1","project":"phone","name":"a.spec.ts › pays","status":"FAILED","seconds":2.5,"error":"Error: Boom\n\n    at a.spec.ts:3:1","attachments":[]}' '{"id":"2","project":"phone","name":"a.spec.ts › opens","status":"PASSED","seconds":1}' '{"id":"3","na' >> "${'$'}RUNNER_RESULTS_FILE"
+            touch $out/ready; sleep 60
+        """.trimIndent())
+        val run = create()
+        val result = runBlocking {
+            val job = launch(Dispatchers.IO) { executor().execute(run, playwright(), temp) { events += it } }
+            while (!out.resolve("ready").exists()) delay(20)
+            job.cancelAndJoin(); store.get(run.id)!!
+        }
+        assertEquals(RunStatus.STOPPED, result.status)
+        val results = store.results(run.id).map { it.result }
+        assertEquals(listOf("a.spec.ts › pays" to "Error: Boom", "a.spec.ts › opens" to null), results.map { it.name to it.cause })
+        assertContains(results.first().details!!, "a.spec.ts:3:1")
+        assertFalse(home.resolve("runs/${run.id}/report/results.jsonl").exists())
+    }
+
+    private fun limited(max: Int) = store.create(RunRequest(1, mapOf("web" to "main", "e2e" to "main"), "e2e", maxFailures = max))
+
+    @Test fun `the tests end after the chosen number of failures`() {
+        e2e.commit("run.sh" to "mkdir -p results; cat one.txt > results/1.xml; cat two.txt > results/2.xml; sleep 60; touch $out/late",
+            "one.txt" to "<testsuite>${failed("A.x")}</testsuite>", "two.txt" to "<testsuite>${failed("B.x")}${case("B.y")}</testsuite>")
+        val run = execute(config(), limited(2))
+        assertEquals(RunStatus.FAILED to "2 new failures. Stopped after 2 failures.", run.status to run.reason)
+        assertFalse(out.resolve("late").exists())
+        assertEquals(null, store.lastComplete(create()))
+        // Marks do not make such a run green.
+        assertEquals(RunStatus.ERROR to "Stopped after 2 failures.", relabel(store, run, config(rest = "flaky_tests: [{ test: A.x }, { test: B.x }]")).let { it.status to it.reason })
+    }
+
+    @Test fun `the reason has the line that says what went wrong`() {
+        assertEquals("The install command of e2e ended with code 2. e: Main.kt:3 Unresolved reference", execute(config(e2e = ", install: 'echo building; echo \"e: Main.kt:3 Unresolved reference\"; exit 2'")).reason)
+        e2e.tests(null, "echo 'SyntaxError: Unexpected token'; exit 1")
+        assertEquals("The test command ended with code 1, but no test failed. SyntaxError: Unexpected token", execute(config()).reason)
+    }
 }

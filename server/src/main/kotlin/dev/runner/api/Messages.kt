@@ -58,11 +58,11 @@ private fun FolderConfig.fields(): Map<String, String> = listOf(
     val refs: List<FolderRef>, val stages: List<StageState>, val counts: Counts?, val createdAt: String, val finishedAt: String?,
     /** The number of chosen tests, or null when all ran. */
     val chosenTests: Int?, val expectedTests: Int?, val origin: String?, val averageSeconds: Double?,
-    val target: String?, val times: Int,
+    val target: String?, val times: Int, val maxFailures: Int?,
 )
 fun Run.toMessage(totals: Totals?) = RunMessage(
     id, projectId, status, reason, testsFolder, environment, refs, stages, totals?.counts, createdAt.toString(), finishedAt?.toString(),
-    (selection as? Selection.Names)?.names?.size, expectedTests, origin, totals?.averageSeconds, target, times,
+    (selection as? Selection.Names)?.names?.size, expectedTests, origin, totals?.averageSeconds, target, times, maxFailures,
 )
 
 @Serializable data class ResultMessage(

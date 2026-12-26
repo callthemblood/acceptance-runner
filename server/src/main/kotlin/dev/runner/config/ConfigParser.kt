@@ -80,7 +80,7 @@ private fun Section.folder(repos: Set<String>): FolderConfig {
         framework = framework, install = commands("install"), run = if (tests) required("run") else text("run"),
         results = inside("results"), artifacts = inside("artifacts"), pageObjects = inside("page_objects"),
         testId = text("test_id"), targets = texts("targets"), traceAlways = always("trace"),
-        before = commands("before"), after = commands("after"), timeout = duration("timeout"), env = variables("env"),
+        before = commands("before"), after = commands("after"), timeout = duration("timeout"), maxFailures = count("max_failures"), env = variables("env"),
         envFile = text("env_file"), secrets = secrets(),
     )
 }
@@ -117,7 +117,7 @@ private fun Section.preset(folders: Map<String, FolderConfig>, environments: Map
     val days = texts("days").mapNotNull { day ->
         DayOfWeek.entries.firstOrNull { it.name.take(3).equals(day, ignoreCase = true) } ?: null.also { error("days", "Days are mon, tue, wed, thu, fri, sat and sun.") }
     }
-    return Preset(name, tests, environment, branches, schedule, if (days.isEmpty()) DayOfWeek.entries.toSet() else days.toSet(), target)
+    return Preset(name, tests, environment, branches, schedule, if (days.isEmpty()) DayOfWeek.entries.toSet() else days.toSet(), target, count("max_failures"))
 }
 
 private fun Section.address(field: String): String? = text(field)?.also {
@@ -135,6 +135,8 @@ private fun Section.ready(): List<String> = listOrText("ready").flatMap { it.spl
 private fun Section.duration(field: String): Duration? = text(field)?.let { value ->
     Duration.parseOrNull(value)?.takeIf { it.isPositive() && it.isFinite() } ?: null.also { error(field, "Timeout must be a time such as 90s or 10m.") }
 }
+
+private fun Section.count(field: String): Int? = text(field)?.let { value -> value.toIntOrNull()?.takeIf { it > 0 } ?: null.also { error(field, "\"$field\" must be a number such as 5.") } }
 
 /** One command, or a list of them that ends at the first one that fails. */
 private fun Section.commands(field: String): String? = listOrText(field).map { it.trim() }.filter { it.isNotEmpty() }.let { all ->
